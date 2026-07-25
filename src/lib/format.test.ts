@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import {
+  compactNumber,
+  describeError,
+  formatBytes,
+  formatUsage,
+  looksMasked,
+  providerLabel,
+  toPositiveInt,
+  truncate,
+} from "./format";
+
+describe("formatBytes", () => {
+  it("uses bytes below a kilobyte", () => {
+    expect(formatBytes(0)).toBe("0 B");
+    expect(formatBytes(999)).toBe("999 B");
+  });
+
+  it("switches unit at each thousand", () => {
+    expect(formatBytes(1000)).toBe("1.0 KB");
+    expect(formatBytes(250_000)).toBe("250.0 KB");
+    expect(formatBytes(1_500_000)).toBe("1.5 MB");
+  });
+
+  it("does not pretend to know about nonsense input", () => {
+    expect(formatBytes(-1)).toBe("-");
+    expect(formatBytes(Number.NaN)).toBe("-");
+  });
+});
+
+describe("formatUsage", () => {
+  it("is empty when there is nothing to report", () => {
+    expect(formatUsage(null)).toBe("");
+    expect(formatUsage({})).toBe("");
+    expect(formatUsage({ input_tokens: 0, output_tokens: 0 })).toBe("");
+  });
+
+  it("reports both directions", () => {
+    expect(formatUsage({ input_tokens: 1834, output_tokens: 210 })).toBe(
+      "1.8k in / 210 out",
+    );
+  });
+
+  it("treats a missing side as zero rather than dropping the line", () => {
+    expect(formatUsage({ output_tokens: 42 })).toBe("0 in / 42 out");
+  });
+});
+
+describe("compactNumber", () => {
+  it("rounds small values and abbreviates large ones", () => {
+    expect(compactNumber(999)).toBe("999");
+    expect(compactNumber(1000)).toBe("1.0k");
+    expect(compactNumber(12_345)).toBe("12.3k");
+  });
+});
+
+describe("describeError", () => {
+  it("returns the message alone when there is no detail", () => {
+    expect(describeError({ message: "Nope." })).toBe("Nope.");
+    expect(describeError({ message: "Nope.", detail: null })).toBe("Nope.");
+  });
+
+  it("appends a distinct detail", () => {
+    expect(describeError({ message: "Rate limited.", detail: "retry in 5s" })).toBe(
+      "Rate limited. (retry in 5s)",
+    );
+  });
+
+  it("does not repeat a detail identical to the message", () => {
+    expect(describeError({ message: "Boom", detail: "Boom" })).toBe("Boom");
+  });
+
+  it("has a fallback for an empty error", () => {
+    expect(describeError({})).toBe("Something went wrong.");
+  });
+});
+
+describe("truncate", () => {
+  it("leaves short strings alone", () => {
+    expect(truncate("abc", 10)).toBe("abc");
+    expect(truncate("abcde", 5)).toBe("abcde");
+  });
+
+  it("ellipsizes at the limit", () => {
+    expect(truncate("abcdef", 5)).toBe("abcd…");
+    expect(truncate("abcdef", 5)).toHaveLength(5);
+  });
+});
+
+describe("looksMasked", () => {
+  it("recognises the backend's mask format", () => {
+    expect(looksMasked("****abcd")).toBe(true);
+    expect(looksMasked("****")).toBe(true);
+  });
+
+  it("does not flag a real key or an empty field", () => {
+    expect(looksMasked("")).toBe(false);
+    expect(looksMasked("sk-ant-api03-realkey")).toBe(false);
+  });
+});
+
+describe("toPositiveInt", () => {
+  it("parses valid input", () => {
+    expect(toPositiveInt("42", 7)).toBe(42);
+    expect(toPositiveInt("  8 ", 7)).toBe(8);
+  });
+
+  it("falls back on anything unusable", () => {
+    expect(toPositiveInt("", 7)).toBe(7);
+    expect(toPositiveInt("0", 7)).toBe(7);
+    expect(toPositiveInt("-3", 7)).toBe(7);
+    expect(toPositiveInt("banana", 7)).toBe(7);
+  });
+});
+
+describe("providerLabel", () => {
+  it("names the providers we know", () => {
+    expect(providerLabel("anthropic")).toBe("Claude (Anthropic)");
+    expect(providerLabel("ollama")).toBe("Ollama (self-hosted)");
+  });
+
+  it("passes through anything else unchanged", () => {
+    expect(providerLabel("mystery")).toBe("mystery");
+  });
+});

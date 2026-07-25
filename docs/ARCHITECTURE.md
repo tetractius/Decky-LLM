@@ -1,0 +1,182 @@
+# Architecture
+
+## The shape of a Decky plugin
+
+Decky Loader runs two halves that talk over an RPC bridge:
+
+- **Frontend** — TypeScript/React injected into Steam's own CEF UI. It renders
+  into the Quick Access Menu and, optionally, its own router page.
+- **Backend** — a Python class in `main.py`, instantiated by the loader. Its
+  `async` methods are callable from the frontend by name.
+
+Decky adds `<plugin>/py_modules` to `sys.path`, so backend code can be split
+into a real package instead of living in one file.
+
+```
+Quick Access Menu (CEF)                     Decky Loader (Python)
+┌───────────────────────────┐               ┌──────────────────────────────┐
+│ index.tsx                 │               │ main.py                      │
+│  ├── ChatPanel            │  callable()   │  (only file importing decky) │
+│  ├── SettingsPanel        │ ────────────▶ │   ├── Settings               │
+│  └── ChatPage (route)     │ ◀──────────── │   ├── ChatSession            │
+│        │                  │   envelope    │   │     ├── capture          │
+│        └── api.ts         │               │   │     └── providers        │
+└───────────────────────────┘               │   └── errors / log / http    │
+                                            └──────────────────────────────┘
+                                                          │
+                                     ┌────────────────────┼────────────────────┐
+                                     ▼                    ▼                    ▼
+                              gamescope / X11        api.anthropic.com    your Ollama
+                              screenshot tools       api.openai.com          server
+```
+
+## Layout
+
+```
+main.py                       Decky adapter. The only decky import.
+py_modules/decky_llm/
+  ├── settings.py             Load/save/mask settings. Owns validation.
+  ├── capture.py              Screenshot strategies + post-processing.
+  ├── providers.py            Anthropic / OpenAI / Ollama adapters.
+  ├── chat.py                 Conversation state and turn windowing.
+  ├── http.py                 stdlib JSON-over-HTTPS transport.
+  ├── errors.py               Typed errors with user-facing messages.
+  └── log.py                  Decky logger with a stdlib fallback.
+src/
+  ├── index.tsx               definePlugin, tab switch, route registration.
+  ├── api.ts                  Typed callables; unwraps the result envelope.
+  ├── types.ts                Shapes mirrored from the backend.
+  ├── routes.ts               Router paths.
+  ├── lib/format.ts           Pure presentation helpers (unit-tested).
+  └── components/             ChatPanel, ChatPage, SettingsPanel, Transcript.
+tests/                        pytest suite for the backend.
+```
+
+## Design decisions
+
+### Nothing under `py_modules/` imports `decky`
+
+`decky` only exists inside the loader. Confining it to `main.py` means the whole
+backend imports on a plain desktop, which is what makes `tests/` a normal pytest
+suite rather than something that needs a Steam Deck. `log.py` is the one place
+that reaches for `decky`, and it falls back to stdlib logging when the import
+fails.
+
+### The backend never raises across the RPC boundary
+
+Decky turns a raised exception into a generic failure with no message, which is
+useless in a UI. Every callable is wrapped by the `@result` decorator in
+`main.py` and resolves to:
+
+```python
+{"ok": True,  "data": ...}
+{"ok": False, "error": {"code", "message", "detail", "status", "retryable"}}
+```
+
+`message` is written for a person to read; `detail` carries the upstream text.
+`api.ts` unwraps this and throws a typed `ApiError`, so component code uses
+ordinary try/catch.
+
+### API keys never reach the frontend
+
+`Settings.public()` masks every secret before it crosses the bridge. The
+frontend renders masks, and `update()` on the way back drops any secret that is
+empty or still masked — so the UI can round-trip the value it was given without
+wiping the real key. Clearing a key is an explicit `null`.
+
+This matters more than it might seem: the frontend runs inside Steam's CEF
+context, shared with everything else Steam renders.
+
+### The standard library instead of the provider SDKs
+
+Decky plugins run on the loader's own Python interpreter. There is no
+virtualenv and no install step, so `anthropic` and `openai` are only available
+if vendored into the plugin ZIP — which drags in httpx and pydantic for what is,
+here, a single POST per question. The plugin also has to speak to Ollama, which
+has no SDK worth the dependency. One ~100-line `http.py` covers all three.
+
+The cost is real and worth stating: no automatic retries with backoff, no
+streaming helpers, and provider API changes have to be tracked by hand. If this
+grows into something that needs tool use or streaming, vendoring the SDK is the
+right next move.
+
+### Blocking work runs off the event loop
+
+`urllib` and `subprocess` are blocking, and Decky runs every installed plugin on
+one shared asyncio loop. Calling them straight from an `async def` would stall
+the loader — and every other plugin — for the length of the request, which for a
+question can be tens of seconds.
+
+So each blocking callable goes through `off_thread()` in `main.py`, which is
+`asyncio.to_thread`. If you add a method that talks to the network, runs a
+subprocess, or does anything else slow, wrap it the same way. This is easy to
+forget and produces a bug that only shows up as "the whole Quick Access Menu
+freezes".
+
+### Capture is a fallback chain, not a mechanism
+
+Discussed in [CONFIGURATION.md § Capture](CONFIGURATION.md#capture). The short
+version: gamescope's screenshot interface has changed between releases, and this
+plugin targets two different distributions in two different session types. A
+chain of five strategies plus a diagnostic button is more honest than picking
+one and hoping.
+
+`capture.py` keeps each strategy as a small function in a dict, so the ordering
+logic is testable without any of them actually running — see
+`tests/test_capture.py::TestStrategySelection`.
+
+### Anthropic request specifics
+
+Two details in `providers.py` are not obvious and will bite anyone editing it:
+
+- **No `temperature`, `top_p`, or `top_k`.** Claude Opus 5 and the 4.7+ family
+  reject sampling parameters with a 400. There is a test asserting they stay
+  absent.
+- **Thinking is off by default, and that is a deliberate choice.** Thinking is
+  *on* by default on Opus 5, and `max_tokens` caps thinking plus reply together
+  — so leaving it on with a small `max_tokens` truncates answers. For a
+  mid-game question, latency matters more than depth. The default system prompt
+  includes "do not include internal or system XML tags", which is the documented
+  mitigation for tag leakage when thinking is disabled.
+
+### The image is pinned to its turn
+
+`ChatSession._wire_messages` resends a trailing window of turns, but always
+keeps the turn that carries the screenshot even when it has scrolled out of the
+window. Silently dropping the image would make later answers confidently wrong,
+which is worse than one extra message of input tokens.
+
+### Preview thumbnails are generated, not inlined
+
+The panel shows a ~320px JPEG as a `data:` URL. The full capture is *not* used
+as a fallback: pushing a megabyte of base64 across the plugin websocket to draw
+a thumbnail is not a good trade. With no converter installed, the panel says so
+instead.
+
+## Why not stream
+
+Streaming would be a real improvement — a handheld user staring at a spinner for
+eight seconds feels every one of them. It is not here because Decky's RPC is
+request/response. Doing it properly means:
+
+1. Backend switches to SSE (`"stream": true`) and parses the event stream.
+2. Each delta is pushed to the frontend via `decky.emit()`.
+3. The frontend subscribes with `addEventListener` from `@decky/api` and
+   accumulates.
+4. Cancellation, partial-response handling, and per-provider event shapes
+   (Anthropic SSE vs OpenAI chunks vs Ollama NDJSON) all need handling.
+
+That is a meaningful chunk of work with three provider-specific paths, none of
+which can be verified without a device. It is the most valuable next feature.
+
+## Adding a provider
+
+1. Subclass `Provider` in `providers.py`; implement `build()` and `parse()`.
+   Override `complete()` only for quirks like a retry.
+2. Register it in the `PROVIDERS` dict.
+3. Add defaults under a new key in `settings.DEFAULTS` and to `PROVIDERS` in
+   `settings.py`.
+4. Mirror the settings shape in `src/types.ts` and add a block to
+   `SettingsPanel.tsx`.
+5. Add a test class to `tests/test_providers.py` asserting the request shape.
+   No network required — `build()` is pure.

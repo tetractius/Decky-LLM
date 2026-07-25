@@ -1,0 +1,19 @@
+node_modules/
+dist/
+build/
+out/
+*.tsbuildinfo
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+
+# Packaged plugin
+*.zip
+
+.DS_Store
+.idea/
+*.local

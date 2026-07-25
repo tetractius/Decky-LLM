@@ -1,0 +1,185 @@
+import json
+import os
+import stat
+
+import pytest
+
+from decky_llm.errors import ConfigError
+from decky_llm.settings import (
+    DEFAULTS,
+    Settings,
+    mask_secret,
+    validate,
+)
+
+
+class TestMasking:
+    def test_empty_stays_empty(self):
+        assert mask_secret("") == ""
+
+    def test_short_secret_is_fully_masked(self):
+        # Showing 3 of 4 characters of a 4-character secret would be silly.
+        assert mask_secret("abcd") == "****"
+
+    def test_keeps_last_four_characters(self):
+        assert mask_secret("sk-ant-api03-SECRET1234") == "*" * 19 + "1234"
+
+
+class TestLoad:
+    def test_missing_file_yields_defaults(self, settings_dir):
+        settings = Settings(settings_dir)
+        data = settings.load()
+        assert data["provider"] == DEFAULTS["provider"]
+        assert data["anthropic"]["model"] == "claude-opus-5"
+
+    def test_stored_values_win_but_new_keys_are_filled_in(self, settings_dir):
+        # Simulates upgrading the plugin: an old file that predates a setting.
+        path = os.path.join(settings_dir, "settings.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"provider": "ollama", "anthropic": {"model": "old-model"}}, handle)
+
+        data = Settings(settings_dir).load()
+        assert data["provider"] == "ollama"
+        assert data["anthropic"]["model"] == "old-model"
+        # Not present in the stored file -- must come from defaults.
+        assert data["anthropic"]["effort"] == DEFAULTS["anthropic"]["effort"]
+
+    def test_corrupt_file_is_set_aside_not_lost(self, settings_dir):
+        path = os.path.join(settings_dir, "settings.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("{ this is not json")
+
+        data = Settings(settings_dir).load()
+
+        assert data["provider"] == DEFAULTS["provider"]
+        assert os.path.exists(path + ".corrupt"), "the bad file should be kept around"
+
+
+class TestSave:
+    def test_file_is_not_world_readable(self, settings):
+        # The file holds API keys, so the permission bits are load-bearing.
+        settings.save()
+        mode = stat.S_IMODE(os.stat(settings.path).st_mode)
+        assert mode == 0o600
+
+    def test_directory_is_locked_down(self, settings):
+        settings.save()
+        mode = stat.S_IMODE(os.stat(settings.directory).st_mode)
+        assert mode == 0o700
+
+    def test_no_temp_files_are_left_behind(self, settings):
+        settings.save()
+        leftovers = [n for n in os.listdir(settings.directory) if n.startswith(".settings-")]
+        assert leftovers == []
+
+
+class TestUpdate:
+    def test_stores_a_new_key_and_returns_it_masked(self, settings):
+        public = settings.update({"anthropic": {"api_key": "sk-ant-REALKEY99"}})
+
+        assert settings.data["anthropic"]["api_key"] == "sk-ant-REALKEY99"
+        assert public["anthropic"]["api_key"].endswith("EY99")
+        assert "REALKEY" not in public["anthropic"]["api_key"]
+
+    def test_sending_the_mask_back_does_not_wipe_the_key(self, settings):
+        settings.update({"anthropic": {"api_key": "sk-ant-REALKEY99"}})
+        masked = settings.public()["anthropic"]["api_key"]
+
+        # This is what the UI does when the user edits an unrelated field.
+        settings.update({"anthropic": {"api_key": masked, "model": "claude-opus-5"}})
+
+        assert settings.data["anthropic"]["api_key"] == "sk-ant-REALKEY99"
+
+    def test_empty_string_leaves_the_key_alone(self, settings):
+        settings.update({"anthropic": {"api_key": "sk-ant-REALKEY99"}})
+        settings.update({"anthropic": {"api_key": ""}})
+        assert settings.data["anthropic"]["api_key"] == "sk-ant-REALKEY99"
+
+    def test_null_clears_the_key(self, settings):
+        settings.update({"anthropic": {"api_key": "sk-ant-REALKEY99"}})
+        settings.update({"anthropic": {"api_key": None}})
+        assert settings.data["anthropic"]["api_key"] == ""
+
+    def test_update_persists_across_instances(self, settings, settings_dir):
+        settings.update({"provider": "openai"})
+        assert Settings(settings_dir).load()["provider"] == "openai"
+
+    def test_invalid_patch_is_rejected_and_nothing_changes(self, settings):
+        with pytest.raises(ConfigError):
+            settings.update({"provider": "gemini"})
+        assert settings.data["provider"] == "anthropic"
+
+
+class TestReset:
+    def test_clears_secrets_and_restores_defaults(self, settings, settings_dir):
+        settings.update({"provider": "openai", "openai": {"api_key": "sk-openai-XYZ1"}})
+
+        settings.reset()
+
+        assert settings.data["provider"] == DEFAULTS["provider"]
+        assert settings.data["openai"]["api_key"] == ""
+        # And it is gone from disk too, not just from memory.
+        assert Settings(settings_dir).load()["openai"]["api_key"] == ""
+
+    def test_does_not_mutate_the_defaults_table(self, settings):
+        settings.reset()
+        settings.update({"provider": "ollama"})
+        assert DEFAULTS["provider"] == "anthropic"
+
+
+class TestPublic:
+    def test_never_leaks_a_secret(self, settings):
+        settings.update(
+            {
+                "anthropic": {"api_key": "sk-ant-AAAA1111"},
+                "openai": {"api_key": "sk-openai-BBBB2222"},
+            }
+        )
+        blob = json.dumps(settings.public())
+        assert "sk-ant-AAAA" not in blob
+        assert "sk-openai-BBBB" not in blob
+
+    def test_reports_which_providers_are_configured(self, settings):
+        settings.update({"anthropic": {"api_key": "sk-ant-AAAA1111"}})
+        configured = settings.public()["_configured"]
+        assert configured["anthropic"] is True
+        assert configured["openai"] is False
+        # Ollama needs a URL rather than a key, and ships with a default.
+        assert configured["ollama"] is True
+
+
+class TestValidate:
+    def test_accepts_the_defaults(self):
+        validate(DEFAULTS)
+
+    def test_rejects_unknown_provider(self):
+        data = dict(DEFAULTS, provider="gemini")
+        with pytest.raises(ConfigError, match="Unknown provider"):
+            validate(data)
+
+    def test_rejects_unknown_capture_strategy(self):
+        data = dict(DEFAULTS, capture=dict(DEFAULTS["capture"], strategy="magic"))
+        with pytest.raises(ConfigError, match="capture strategy"):
+            validate(data)
+
+    def test_rejects_high_effort_while_thinking_is_disabled(self):
+        # Claude Opus 5 answers this combination with a 400, so we catch it
+        # here rather than letting the user discover it mid-question.
+        data = dict(
+            DEFAULTS,
+            anthropic=dict(DEFAULTS["anthropic"], thinking=False, effort="xhigh"),
+        )
+        with pytest.raises(ConfigError, match="require thinking"):
+            validate(data)
+
+    def test_allows_high_effort_when_thinking_is_enabled(self):
+        data = dict(
+            DEFAULTS,
+            anthropic=dict(DEFAULTS["anthropic"], thinking=True, effort="max"),
+        )
+        validate(data)
+
+    @pytest.mark.parametrize("bad", [0, -1, "twelve", None])
+    def test_rejects_nonsense_history_limit(self, bad):
+        with pytest.raises(ConfigError):
+            validate(dict(DEFAULTS, history_limit=bad))

@@ -1,0 +1,11 @@
+{
+  "name": "Decky LLM",
+  "author": "tetractius",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["ai", "llm", "chat", "screenshot", "utility"],
+    "description": "Screenshot the game you are playing and chat about it with Claude, OpenAI, or your own Ollama server. Bring your own API keys.",
+    "image": "https://raw.githubusercontent.com/tetractius/Decky-LLM/main/assets/thumbnail.png"
+  }
+}

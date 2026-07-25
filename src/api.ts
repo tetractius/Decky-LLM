@@ -1,0 +1,86 @@
+/** Typed wrappers around the Python backend's callables.
+ *
+ * The backend never rejects -- it resolves to an `Envelope`. `unwrap` turns a
+ * failed envelope into a thrown `ApiError` so callers can use plain
+ * try/catch instead of checking `ok` at every site.
+ */
+
+import { callable } from "@decky/api";
+import type {
+  AskResult,
+  BackendError,
+  CaptureDiagnostics,
+  Envelope,
+  PluginSettings,
+  Screenshot,
+  SettingsPatch,
+  Turn,
+} from "./types";
+
+export class ApiError extends Error {
+  readonly code: string;
+  readonly detail: string | null;
+  readonly status: number | null;
+  readonly retryable: boolean;
+
+  constructor(error: BackendError) {
+    super(error.message);
+    this.name = "ApiError";
+    this.code = error.code;
+    this.detail = error.detail ?? null;
+    this.status = error.status ?? null;
+    this.retryable = Boolean(error.retryable);
+  }
+}
+
+async function unwrap<T>(promise: Promise<Envelope<T>>): Promise<T> {
+  const envelope = await promise;
+  if (!envelope || typeof envelope !== "object") {
+    throw new ApiError({
+      code: "internal",
+      message: "The plugin backend returned nothing. Check the Decky logs.",
+    });
+  }
+  if (!envelope.ok) throw new ApiError(envelope.error);
+  return envelope.data;
+}
+
+// -- raw callables (names must match the Python method names) --------------
+
+const _getSettings = callable<[], Envelope<PluginSettings>>("get_settings");
+const _updateSettings = callable<[patch: SettingsPatch], Envelope<PluginSettings>>(
+  "update_settings",
+);
+const _resetSettings = callable<[], Envelope<PluginSettings>>("reset_settings");
+const _takeScreenshot = callable<[], Envelope<Screenshot>>("take_screenshot");
+const _captureDiagnostics = callable<[], Envelope<CaptureDiagnostics>>(
+  "capture_diagnostics",
+);
+const _ask = callable<[question: string], Envelope<AskResult>>("ask");
+const _getHistory = callable<
+  [],
+  Envelope<{ history: Turn[]; hasScreenshot: boolean }>
+>("get_history");
+const _resetChat = callable<[], Envelope<{ history: Turn[] }>>("reset_chat");
+const _testProvider = callable<
+  [],
+  Envelope<{ provider: string; model: string; reply: string }>
+>("test_provider");
+const _listOllamaModels = callable<[], Envelope<{ models: string[] }>>(
+  "list_ollama_models",
+);
+
+// -- public API -------------------------------------------------------------
+
+export const api = {
+  getSettings: () => unwrap(_getSettings()),
+  updateSettings: (patch: SettingsPatch) => unwrap(_updateSettings(patch)),
+  resetSettings: () => unwrap(_resetSettings()),
+  takeScreenshot: () => unwrap(_takeScreenshot()),
+  captureDiagnostics: () => unwrap(_captureDiagnostics()),
+  ask: (question: string) => unwrap(_ask(question)),
+  getHistory: () => unwrap(_getHistory()),
+  resetChat: () => unwrap(_resetChat()),
+  testProvider: () => unwrap(_testProvider()),
+  listOllamaModels: () => unwrap(_listOllamaModels()),
+};

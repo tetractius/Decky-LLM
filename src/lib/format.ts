@@ -1,0 +1,83 @@
+/** Pure presentation helpers.
+ *
+ * Everything here is deliberately free of React and of `@decky/*` imports so
+ * it can be unit-tested with plain vitest -- no Steam client globals needed.
+ * See docs/TESTING.md for why the components themselves are not unit-tested.
+ */
+
+import type { ProviderName, Usage } from "../types";
+
+const PROVIDER_LABELS: Record<ProviderName, string> = {
+  anthropic: "Claude (Anthropic)",
+  openai: "OpenAI",
+  ollama: "Ollama (self-hosted)",
+};
+
+export function providerLabel(name: string): string {
+  return PROVIDER_LABELS[name as ProviderName] ?? name;
+}
+
+/** Human-readable byte count. Uses KB/MB, not KiB/MiB, to match what users expect. */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "-";
+  if (bytes < 1000) return `${bytes} B`;
+  if (bytes < 1000 * 1000) return `${(bytes / 1000).toFixed(1)} KB`;
+  return `${(bytes / 1000 / 1000).toFixed(1)} MB`;
+}
+
+/** Compact token counter, e.g. `1.2k in / 340 out`. Empty when unknown. */
+export function formatUsage(usage: Usage | undefined | null): string {
+  if (!usage) return "";
+  const input = usage.input_tokens ?? 0;
+  const output = usage.output_tokens ?? 0;
+  if (!input && !output) return "";
+  return `${compactNumber(input)} in / ${compactNumber(output)} out`;
+}
+
+export function compactNumber(value: number): string {
+  if (!Number.isFinite(value)) return "0";
+  if (Math.abs(value) < 1000) return String(Math.round(value));
+  return `${(value / 1000).toFixed(1)}k`;
+}
+
+/** Collapse a backend error into one line, keeping the detail when it adds something. */
+export function describeError(error: {
+  message?: string;
+  detail?: string | null;
+}): string {
+  const message = (error.message ?? "Something went wrong.").trim();
+  const detail = (error.detail ?? "").trim();
+  if (!detail || detail === message) return message;
+  return `${message} (${truncate(detail, 180)})`;
+}
+
+export function truncate(text: string, max: number): string {
+  if (max <= 1) return text.slice(0, Math.max(0, max));
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+/**
+ * True when `value` looks like the masked form the backend hands out
+ * (all asterisks except the last few characters).
+ *
+ * The UI uses this to avoid sending a mask back as if it were a new key.
+ */
+export function looksMasked(value: string): boolean {
+  return value.length > 0 && /^\*+.{0,4}$/.test(value);
+}
+
+/** Parse user input into a positive integer, falling back when it is nonsense. */
+export function toPositiveInt(raw: string, fallback: number): number {
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+  return parsed;
+}
+
+/** `hh:mm` for a POSIX timestamp in seconds. */
+export function formatTime(epochSeconds: number): string {
+  const date = new Date(epochSeconds * 1000);
+  if (Number.isNaN(date.getTime())) return "";
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}

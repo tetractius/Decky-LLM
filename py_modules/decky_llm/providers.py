@@ -1,0 +1,409 @@
+"""Provider adapters: Anthropic, OpenAI, and Ollama.
+
+Each adapter turns the plugin's internal message list into that provider's wire
+format, sends it, and turns the reply back into plain text. The internal format
+is deliberately tiny:
+
+    {"role": "user" | "assistant", "text": str, "image": Image | None}
+
+where `Image` is ``{"media_type": "image/jpeg", "data": "<base64>"}``.
+
+Splitting build/parse from send is what makes these testable: the unit tests in
+``tests/test_providers.py`` assert on the request body without any network.
+"""
+
+from __future__ import annotations
+
+import base64
+import os
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+from .errors import ConfigError, ProviderError, RefusalError
+from .http import RETRYABLE_STATUSES, join_url, post_json
+from .log import logger
+
+ANTHROPIC_VERSION = "2023-06-01"
+#: Beta flag for the `fallbacks: "default"` scalar form.
+ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+@dataclass
+class Reply:
+    text: str
+    model: str = ""
+    provider: str = ""
+    stop_reason: str = ""
+    usage: Dict[str, Any] = field(default_factory=dict)
+
+
+def encode_image(path: str) -> Dict[str, str]:
+    """Read an image off disk into the internal image dict."""
+    from .capture import media_type_for
+
+    with open(path, "rb") as handle:
+        data = base64.standard_b64encode(handle.read()).decode("ascii")
+    return {"media_type": media_type_for(path), "data": data}
+
+
+def _http_error(status: int, body: Any, provider: str) -> ProviderError:
+    """Map a provider's error response onto a message worth showing a user."""
+    detail = _error_detail(body)
+    friendly = {
+        400: "The request was rejected as invalid.",
+        401: f"Your {provider} API key was not accepted. Check it in Settings.",
+        403: f"Your {provider} key does not have access to this model.",
+        404: f"That {provider} model or endpoint does not exist. Check the model name.",
+        413: "The request was too large. Lower the screenshot size in Settings.",
+        429: f"{provider} is rate limiting you. Wait a moment and try again.",
+        500: f"{provider} had an internal error.",
+        502: f"{provider} is unreachable right now.",
+        503: f"{provider} is unavailable right now.",
+        529: f"{provider} is overloaded. Try again shortly.",
+    }.get(status, f"{provider} returned HTTP {status}.")
+
+    return ProviderError(
+        friendly,
+        detail=detail,
+        status=status,
+        retryable=status in RETRYABLE_STATUSES,
+    )
+
+
+def _error_detail(body: Any) -> Optional[str]:
+    if isinstance(body, dict):
+        error = body.get("error")
+        if isinstance(error, dict):
+            message = error.get("message")
+            if isinstance(message, str):
+                return message[:600]
+        if isinstance(error, str):
+            return error[:600]
+        raw = body.get("_raw")
+        if isinstance(raw, str):
+            return raw[:600]
+    return None
+
+
+class Provider:
+    """Interface every adapter implements."""
+
+    name = "provider"
+
+    def __init__(self, config: Dict[str, Any], timeout: float = 90.0) -> None:
+        self.config = config
+        self.timeout = timeout
+
+    def build(self, system: str, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Return ``{"url", "headers", "payload"}`` for this turn."""
+        raise NotImplementedError
+
+    def parse(self, body: Any) -> Reply:
+        raise NotImplementedError
+
+    def complete(self, system: str, messages: List[Dict[str, Any]]) -> Reply:
+        request = self.build(system, messages)
+        status, body = post_json(
+            request["url"], request["payload"], request["headers"], timeout=self.timeout
+        )
+        if status >= 400:
+            raise _http_error(status, body, self.name)
+        return self.parse(body)
+
+
+# ---------------------------------------------------------------------------
+# Anthropic
+
+
+class AnthropicProvider(Provider):
+    name = "Anthropic"
+
+    def build(self, system: str, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+        api_key = self.config.get("api_key") or os.environ.get("ANTHROPIC_API_KEY", "")
+        if not api_key:
+            raise ConfigError(
+                "No Anthropic API key set. Add one in the plugin's Settings section."
+            )
+
+        headers = {
+            "x-api-key": api_key,
+            "anthropic-version": ANTHROPIC_VERSION,
+        }
+
+        payload: Dict[str, Any] = {
+            "model": self.config.get("model", "claude-opus-5"),
+            "max_tokens": int(self.config.get("max_tokens", 1024)),
+            "system": system,
+            "messages": [self._message(m) for m in messages],
+            # NOTE: no temperature / top_p / top_k. Claude Opus 5 (and the
+            # 4.7+ family) reject sampling parameters with a 400.
+            "thinking": (
+                {"type": "adaptive"}
+                if self.config.get("thinking")
+                else {"type": "disabled"}
+            ),
+            "output_config": {"effort": self.config.get("effort", "low")},
+        }
+
+        if self.config.get("server_side_fallbacks", True):
+            # If the safety classifiers decline the request, have the API
+            # re-serve it on Anthropic's recommended fallback model rather
+            # than handing us back a refusal.
+            headers["anthropic-beta"] = ANTHROPIC_FALLBACK_BETA
+            payload["fallbacks"] = "default"
+
+        return {
+            "url": join_url(
+                self.config.get("base_url", "https://api.anthropic.com"), "/v1/messages"
+            ),
+            "headers": headers,
+            "payload": payload,
+        }
+
+    @staticmethod
+    def _message(message: Dict[str, Any]) -> Dict[str, Any]:
+        content: List[Dict[str, Any]] = []
+        image = message.get("image")
+        if image:
+            # The image goes before the text, which is what Anthropic's vision
+            # guidance recommends.
+            content.append(
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": image["media_type"],
+                        "data": image["data"],
+                    },
+                }
+            )
+        content.append({"type": "text", "text": message.get("text", "")})
+        return {"role": message["role"], "content": content}
+
+    def parse(self, body: Any) -> Reply:
+        stop_reason = body.get("stop_reason") or ""
+        if stop_reason == "refusal":
+            # Check this before reading content: on a refusal `content` is
+            # empty or partial, so indexing it blindly would break.
+            details = body.get("stop_details") or {}
+            category = details.get("category")
+            suffix = f" (category: {category})" if category else ""
+            raise RefusalError(
+                f"Claude declined to answer this one{suffix}. "
+                "Try rephrasing, or switch provider in Settings.",
+                detail=details.get("explanation"),
+            )
+
+        text = "".join(
+            block.get("text", "")
+            for block in body.get("content", [])
+            if isinstance(block, dict) and block.get("type") == "text"
+        ).strip()
+
+        return Reply(
+            text=text,
+            model=body.get("model", ""),
+            provider=self.name,
+            stop_reason=stop_reason,
+            usage=body.get("usage", {}) or {},
+        )
+
+    def complete(self, system: str, messages: List[Dict[str, Any]]) -> Reply:
+        request = self.build(system, messages)
+        status, body = post_json(
+            request["url"], request["payload"], request["headers"], timeout=self.timeout
+        )
+
+        # The server-side fallback parameter is behind a beta flag. If this
+        # account or endpoint does not have it, retry once without it rather
+        # than failing the user's question over an optional feature.
+        if status == 400 and "fallbacks" in request["payload"]:
+            detail = (_error_detail(body) or "").lower()
+            if "fallback" in detail or "beta" in detail:
+                logger.warning(
+                    "decky-llm: server-side fallbacks rejected, retrying without them"
+                )
+                request["payload"].pop("fallbacks", None)
+                request["headers"].pop("anthropic-beta", None)
+                status, body = post_json(
+                    request["url"],
+                    request["payload"],
+                    request["headers"],
+                    timeout=self.timeout,
+                )
+
+        if status >= 400:
+            raise _http_error(status, body, self.name)
+        return self.parse(body)
+
+
+# ---------------------------------------------------------------------------
+# OpenAI (and any OpenAI-compatible endpoint)
+
+
+class OpenAIProvider(Provider):
+    name = "OpenAI"
+
+    def build(self, system: str, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+        api_key = self.config.get("api_key") or os.environ.get("OPENAI_API_KEY", "")
+        if not api_key:
+            raise ConfigError(
+                "No OpenAI API key set. Add one in the plugin's Settings section."
+            )
+
+        wire: List[Dict[str, Any]] = [{"role": "system", "content": system}]
+        wire += [self._message(m) for m in messages]
+
+        return {
+            "url": join_url(
+                self.config.get("base_url", "https://api.openai.com"),
+                "/v1/chat/completions",
+            ),
+            "headers": {"authorization": f"Bearer {api_key}"},
+            "payload": {
+                "model": self.config.get("model", "gpt-4o"),
+                "messages": wire,
+                "max_tokens": int(self.config.get("max_tokens", 1024)),
+            },
+        }
+
+    @staticmethod
+    def _message(message: Dict[str, Any]) -> Dict[str, Any]:
+        image = message.get("image")
+        if not image:
+            return {"role": message["role"], "content": message.get("text", "")}
+        return {
+            "role": message["role"],
+            "content": [
+                {"type": "text", "text": message.get("text", "")},
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:{image['media_type']};base64,{image['data']}"
+                    },
+                },
+            ],
+        }
+
+    def parse(self, body: Any) -> Reply:
+        choices = body.get("choices") or []
+        if not choices:
+            raise ProviderError(
+                "OpenAI returned no choices.", detail=str(body)[:400]
+            )
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if isinstance(content, list):  # some gateways return block lists
+            content = "".join(
+                part.get("text", "") for part in content if isinstance(part, dict)
+            )
+        return Reply(
+            text=(content or "").strip(),
+            model=body.get("model", ""),
+            provider=self.name,
+            stop_reason=choices[0].get("finish_reason", "") or "",
+            usage=body.get("usage", {}) or {},
+        )
+
+    def complete(self, system: str, messages: List[Dict[str, Any]]) -> Reply:
+        request = self.build(system, messages)
+        status, body = post_json(
+            request["url"], request["payload"], request["headers"], timeout=self.timeout
+        )
+
+        # Newer OpenAI models replaced `max_tokens` with
+        # `max_completion_tokens` and reject the old name outright.
+        if status == 400 and "max_tokens" in request["payload"]:
+            detail = (_error_detail(body) or "").lower()
+            if "max_completion_tokens" in detail:
+                request["payload"]["max_completion_tokens"] = request["payload"].pop(
+                    "max_tokens"
+                )
+                status, body = post_json(
+                    request["url"],
+                    request["payload"],
+                    request["headers"],
+                    timeout=self.timeout,
+                )
+
+        if status >= 400:
+            raise _http_error(status, body, self.name)
+        return self.parse(body)
+
+
+# ---------------------------------------------------------------------------
+# Ollama
+
+
+class OllamaProvider(Provider):
+    name = "Ollama"
+
+    def build(self, system: str, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+        base_url = self.config.get("base_url") or ""
+        if not base_url:
+            raise ConfigError(
+                "No Ollama server URL set. Add one in the plugin's Settings section."
+            )
+
+        wire: List[Dict[str, Any]] = [{"role": "system", "content": system}]
+        wire += [self._message(m) for m in messages]
+
+        headers: Dict[str, str] = {}
+        api_key = self.config.get("api_key")
+        if api_key:
+            # Only needed when Ollama sits behind an authenticating proxy.
+            headers["authorization"] = f"Bearer {api_key}"
+
+        return {
+            "url": join_url(base_url, "/api/chat"),
+            "headers": headers,
+            "payload": {
+                "model": self.config.get("model", "llama3.2-vision"),
+                "messages": wire,
+                "stream": False,
+                "options": {"num_predict": int(self.config.get("max_tokens", 1024))},
+            },
+        }
+
+    @staticmethod
+    def _message(message: Dict[str, Any]) -> Dict[str, Any]:
+        wire: Dict[str, Any] = {
+            "role": message["role"],
+            "content": message.get("text", ""),
+        }
+        image = message.get("image")
+        if image:
+            # Ollama takes bare base64 -- no data: URL wrapper, no media type.
+            wire["images"] = [image["data"]]
+        return wire
+
+    def parse(self, body: Any) -> Reply:
+        message = body.get("message") or {}
+        text = (message.get("content") or "").strip()
+        if not text and body.get("error"):
+            raise ProviderError("Ollama returned an error.", detail=str(body["error"])[:400])
+        return Reply(
+            text=text,
+            model=body.get("model", ""),
+            provider=self.name,
+            stop_reason=body.get("done_reason", "") or "",
+            usage={
+                "input_tokens": body.get("prompt_eval_count", 0),
+                "output_tokens": body.get("eval_count", 0),
+            },
+        )
+
+
+PROVIDERS = {
+    "anthropic": AnthropicProvider,
+    "openai": OpenAIProvider,
+    "ollama": OllamaProvider,
+}
+
+
+def build_provider(config: Dict[str, Any], timeout: float = 90.0) -> Provider:
+    name = config.get("provider", "anthropic")
+    cls = PROVIDERS.get(name)
+    if cls is None:
+        raise ConfigError(f"Unknown provider {name!r}.")
+    return cls(config, timeout=timeout)

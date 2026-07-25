@@ -1,0 +1,23 @@
+[project]
+name = "decky-llm-backend"
+version = "0.1.0"
+description = "Backend for the Decky LLM plugin. Not published to PyPI; this file exists to configure the test tooling."
+requires-python = ">=3.10"
+# Intentionally empty: the plugin runs on Decky Loader's interpreter with no
+# install step, so the backend uses only the standard library.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-cov>=5.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["py_modules"]
+addopts = "-q --strict-markers"
+
+[tool.coverage.run]
+source = ["py_modules/decky_llm"]
+
+[tool.coverage.report]
+# `decky` only exists inside the loader, so its import path is unreachable here.
+exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:"]
