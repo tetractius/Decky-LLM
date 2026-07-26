@@ -54,6 +54,11 @@ Newer OpenAI models replaced `max_tokens` with `max_completion_tokens`. The
 plugin sends the old name, and if the API objects, retries with the new one —
 you do not need to configure this.
 
+**This is also the provider to use for LM Studio and `llama-server`.** Two
+things catch people out: `base_url` must *not* end in `/v1` (the plugin appends
+`/v1/chat/completions` itself), and `api_key` must be non-empty even though a
+local server ignores it. See [LOCAL_MODELS.md](LOCAL_MODELS.md).
+
 ### Ollama
 
 | Setting | Default | Notes |

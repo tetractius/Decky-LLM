@@ -14,6 +14,10 @@ htmlcov/
 # Packaged plugin
 *.zip
 
+# Screenshots you drop in for the local test harness. Yours, not the repo's.
+local-test/frames/*
+!local-test/frames/.gitkeep
+
 .DS_Store
 .idea/
 *.local

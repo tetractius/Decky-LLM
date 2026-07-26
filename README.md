@@ -26,6 +26,8 @@ Bring your own API key. Nothing is sent anywhere except the provider you pick.
 | **Ollama** | A reachable Ollama server with a vision model pulled | `llama3.2-vision` |
 
 Any OpenAI-compatible gateway works too — point the OpenAI **Base URL** at it.
+That includes a model running on your own machine, so no question ever leaves
+your network: see **[docs/LOCAL_MODELS.md](docs/LOCAL_MODELS.md)**.
 
 API keys are stored in Decky's per-plugin settings directory, in a file with
 mode `0600`. The frontend is never given a key: it only ever receives a masked
@@ -58,8 +60,10 @@ Full instructions, including prerequisites and cross-compiling notes:
 | [docs/INSTALL.md](docs/INSTALL.md) | Installing on a Steam Deck or ROG Ally, and uninstalling cleanly |
 | [docs/BUILDING.md](docs/BUILDING.md) | Toolchain, build, package, deploy-to-device loop |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Every setting, what it does, and what to change when capture fails |
+| [docs/LOCAL_MODELS.md](docs/LOCAL_MODELS.md) | Running against your own machine with LM Studio or llama.cpp, and which model to pick |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the pieces fit together and why they are shaped this way |
 | [docs/TESTING.md](docs/TESTING.md) | Running the tests, what is covered, and the on-device smoke test |
+| [local-test/README.md](local-test/README.md) | Trying models and prompts from your desktop, with no device involved |
 | [docs/PUBLISHING.md](docs/PUBLISHING.md) | Cutting a release and submitting to the Decky plugin store |
 
 ## How screenshots are taken

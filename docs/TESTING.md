@@ -76,6 +76,11 @@ your device is what **Test capture** is for.
 response parsing are tested against recorded shapes; **Test provider** in
 Settings is the live check.
 
+For a live check that costs nothing, point `local-test/` at a model running on
+your own machine — it drives the real `ChatSession` and provider adapters
+against a screenshot on disk, so everything except capture is exercised
+end-to-end. See [local-test/README.md](../local-test/README.md).
+
 **The Decky RPC bridge.** Owned by Decky Loader.
 
 ## On-device smoke test
