@@ -21,7 +21,7 @@ Bring your own API key. Nothing is sent anywhere except the provider you pick.
 
 | Provider | What you need | Default model |
 |---|---|---|
-| **Claude** (Anthropic) | An API key from [console.anthropic.com](https://console.anthropic.com) | `claude-opus-5` |
+| **Claude** (Anthropic) | An API key from [console.anthropic.com](https://console.anthropic.com) | `claude-opus-5-5` |
 | **OpenAI** | An API key from [platform.openai.com](https://platform.openai.com) | `gpt-4o` |
 | **Ollama** | A reachable Ollama server with a vision model pulled | `llama3.2-vision` |
 

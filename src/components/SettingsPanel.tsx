@@ -200,8 +200,8 @@ export function SettingsPanel() {
             </PanelSectionRow>
             <PanelSectionRow>
               <ToggleField
-                label="Extended thinking"
-                description="Better answers on hard questions, slower and more expensive."
+                label="Request thinking"
+                description="Claude Opus 5.5 always thinks; Effort controls how much. Only matters for older models."
                 checked={draft.anthropic.thinking}
                 onChange={(value) => apply({ anthropic: { thinking: value } })}
               />
@@ -209,7 +209,7 @@ export function SettingsPanel() {
             <PanelSectionRow>
               <DropdownItem
                 label="Effort"
-                description="xhigh and max require extended thinking."
+                description="How hard Claude thinks. low is fastest; raise it for tricky questions."
                 rgOptions={EFFORT_OPTIONS}
                 selectedOption={draft.anthropic.effort}
                 onChange={(option) =>
@@ -236,7 +236,7 @@ export function SettingsPanel() {
                 label="Max reply tokens"
                 value={draft.anthropic.max_tokens}
                 min={256}
-                max={8192}
+                max={16384}
                 step={256}
                 showValue
                 onChange={(value) => edit({ anthropic: { max_tokens: value } })}
@@ -280,7 +280,7 @@ export function SettingsPanel() {
                 label="Max reply tokens"
                 value={draft.openai.max_tokens}
                 min={256}
-                max={8192}
+                max={16384}
                 step={256}
                 showValue
                 onChange={(value) => edit({ openai: { max_tokens: value } })}

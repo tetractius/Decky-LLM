@@ -131,19 +131,26 @@ class AnthropicProvider(Provider):
         }
 
         payload: Dict[str, Any] = {
-            "model": self.config.get("model", "claude-opus-5"),
-            "max_tokens": int(self.config.get("max_tokens", 1024)),
+            "model": self.config.get("model", "claude-opus-5-5"),
+            "max_tokens": int(self.config.get("max_tokens", 4096)),
             "system": system,
             "messages": [self._message(m) for m in messages],
-            # NOTE: no temperature / top_p / top_k. Claude Opus 5 (and the
-            # 4.7+ family) reject sampling parameters with a 400.
-            "thinking": (
-                {"type": "adaptive"}
-                if self.config.get("thinking")
-                else {"type": "disabled"}
-            ),
+            # NOTE: no temperature / top_p / top_k. The 4.7+ family rejects
+            # sampling parameters with a 400.
+            #
+            # Effort is the real latency/cost control. On Claude Opus 5.5
+            # thinking is always on, and it defaults to `medium` effort, so we
+            # always send effort explicitly.
             "output_config": {"effort": self.config.get("effort", "low")},
         }
+
+        # Never send `{"type": "disabled"}`: Claude Opus 5.5 (and Sonnet 5.5)
+        # answer it with a 400 at every effort level. "Thinking off" therefore
+        # means "omit the field": models that think by default (Opus 5.5,
+        # Opus 5, Sonnet 5.5) run adaptive at the chosen effort, and older
+        # models that don't (Opus 4.8 / 4.7) run without thinking.
+        if self.config.get("thinking"):
+            payload["thinking"] = {"type": "adaptive"}
 
         if self.config.get("server_side_fallbacks", True):
             # If the safety classifiers decline the request, have the API
@@ -199,6 +206,15 @@ class AnthropicProvider(Provider):
             for block in body.get("content", [])
             if isinstance(block, dict) and block.get("type") == "text"
         ).strip()
+
+        if not text and stop_reason == "max_tokens":
+            # Thinking counts toward `max_tokens` even though its text is not
+            # returned, so a tight limit can be spent before any reply starts.
+            raise ProviderError(
+                "Claude ran out of tokens before it could answer. "
+                "Raise Max reply tokens or lower Effort in Settings.",
+                detail="stop_reason=max_tokens with no text content",
+            )
 
         return Reply(
             text=text,

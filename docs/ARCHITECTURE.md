@@ -129,15 +129,19 @@ logic is testable without any of them actually running — see
 
 Two details in `providers.py` are not obvious and will bite anyone editing it:
 
-- **No `temperature`, `top_p`, or `top_k`.** Claude Opus 5 and the 4.7+ family
-  reject sampling parameters with a 400. There is a test asserting they stay
-  absent.
-- **Thinking is off by default, and that is a deliberate choice.** Thinking is
-  *on* by default on Opus 5, and `max_tokens` caps thinking plus reply together
-  — so leaving it on with a small `max_tokens` truncates answers. For a
-  mid-game question, latency matters more than depth. The default system prompt
-  includes "do not include internal or system XML tags", which is the documented
-  mitigation for tag leakage when thinking is disabled.
+- **No `temperature`, `top_p`, or `top_k`.** The Claude 4.7+ family rejects
+  sampling parameters with a 400. There is a test asserting they stay absent.
+- **Never `thinking: {type: "disabled"}`.** Claude Opus 5.5 (the default
+  model) always thinks and answers `disabled` with a 400 at every effort level.
+  With the thinking toggle off the plugin omits the field; with it on it sends
+  `adaptive`. **Effort is the latency dial** — it is always sent explicitly
+  (default `low`), because Opus 5.5's API default is `medium`. Thinking counts
+  toward `max_tokens`, so the default is 4096, and a reply that spent the whole
+  budget thinking surfaces as a readable "ran out of tokens" error rather than
+  a blank answer.
+- **Thinking blocks are not replayed.** The transcript stores only the text of
+  each assistant turn, so follow-ups never resend thinking blocks and Opus
+  5.5's preserved-thinking prefix check has nothing to bind to.
 
 ### The image is pinned to its turn
 

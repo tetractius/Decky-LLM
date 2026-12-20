@@ -42,14 +42,17 @@ DEFAULTS: Dict[str, Any] = {
     "anthropic": {
         "api_key": "",
         "base_url": "https://api.anthropic.com",
-        "model": "claude-opus-5",
-        "max_tokens": 1024,
-        # Thinking is ON by default on Claude Opus 5. We turn it off for this
-        # use case: a handheld user wants a fast answer, and `max_tokens` caps
-        # thinking + reply together. Flip this on for harder questions.
+        "model": "claude-opus-5-5",
+        # Caps thinking + reply together. Claude Opus 5.5 always thinks, so
+        # this needs headroom beyond the short reply itself.
+        "max_tokens": 4096,
+        # Send `thinking: {"type": "adaptive"}` explicitly. Claude Opus 5.5
+        # always thinks whatever this says -- effort is the control there.
+        # This only changes behaviour on older models (Opus 4.8 / 4.7) that
+        # do not think unless asked.
         "thinking": False,
-        # low | medium | high | xhigh | max  (xhigh/max are rejected while
-        # thinking is disabled -- see validate()).
+        # low | medium | high | xhigh | max. `low` keeps thinking short so a
+        # handheld user gets a fast answer; raise it for harder questions.
         "effort": "low",
         # Ask the API to re-serve a policy-declined request on a fallback
         # model instead of returning the refusal.
@@ -158,12 +161,6 @@ def validate(data: Dict[str, Any]) -> None:
         raise ConfigError(
             f"Unknown Anthropic effort {effort!r}. "
             f"Pick one of: {', '.join(ANTHROPIC_EFFORTS)}."
-        )
-    # Claude Opus 5 rejects disabled thinking above `high` effort with a 400.
-    if not anthropic.get("thinking", False) and effort in ("xhigh", "max"):
-        raise ConfigError(
-            "Anthropic effort 'xhigh' and 'max' require thinking to be enabled. "
-            "Either turn thinking on or drop effort to 'high' or lower."
         )
 
     for key in ("history_limit", "request_timeout"):

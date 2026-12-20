@@ -37,8 +37,10 @@ request monkeypatches the transport.
 Some of these are guarding specific, non-obvious decisions rather than
 mechanics:
 
-- `test_never_sends_sampling_parameters` — Claude Opus 5 answers `temperature`
-  with a 400. Easy to reintroduce by copying an older example.
+- `test_never_sends_sampling_parameters` — the Claude 4.7+ family answers
+  `temperature` with a 400. Easy to reintroduce by copying an older example.
+- `test_never_sends_disabled_thinking_at_any_effort` — Claude Opus 5.5 answers
+  `thinking: {type: "disabled"}` with a 400, at every effort level.
 - `test_sending_the_mask_back_does_not_wipe_the_key` — the UI hands back the
   masked value whenever any unrelated field is edited.
 - `test_a_failed_request_does_not_leave_a_dangling_user_turn` — otherwise

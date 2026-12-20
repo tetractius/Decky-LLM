@@ -22,17 +22,18 @@ re-entering anything.
 | Setting | Default | Notes |
 |---|---|---|
 | `api_key` | *(empty)* | From <https://console.anthropic.com>. Also read from `ANTHROPIC_API_KEY` if unset. |
-| `model` | `claude-opus-5` | Use the exact model ID. Do not append a date suffix. |
-| `max_tokens` | `1024` | Caps the reply. With thinking on, this caps thinking **and** reply together — raise it if answers get cut off. |
-| `thinking` | `off` | Off gives faster, cheaper answers, which is usually what you want mid-game. Turn it on for genuinely hard questions. |
-| `effort` | `low` | `low` · `medium` · `high` · `xhigh` · `max`. |
+| `model` | `claude-opus-5-5` | Use the exact model ID. Do not append a date suffix. |
+| `max_tokens` | `4096` | Caps thinking **and** reply together. Claude Opus 5.5 always thinks, so leave headroom — if you see "ran out of tokens", raise this or lower `effort`. |
+| `thinking` | `off` | Sends `thinking: {type: "adaptive"}` explicitly. Claude Opus 5.5 thinks either way; this only changes older models (Opus 4.8 / 4.7) that don't think unless asked. |
+| `effort` | `low` | `low` · `medium` · `high` · `xhigh` · `max`. The main speed/quality dial. `low` suits mid-game questions; try `medium` for harder ones. |
 | `server_side_fallbacks` | `on` | See below. |
 | `base_url` | `https://api.anthropic.com` | Change only for a proxy. |
 
-**`thinking` and `effort` interact.** Claude Opus 5 rejects `xhigh` and `max`
-effort while thinking is disabled — the plugin catches that combination when you
-save rather than letting you discover it as a failed question. Either turn
-thinking on, or keep effort at `high` or below.
+**Effort, not the thinking toggle, controls speed.** Claude Opus 5.5 rejects
+`thinking: {type: "disabled"}` outright, so the plugin never sends it: with the
+toggle off it simply leaves the field out. The API's own default effort on
+Opus 5.5 is `medium`; the plugin always sends the configured value (`low` by
+default) so answers come back quickly.
 
 **`server_side_fallbacks`** asks the API to re-serve a request on another model
 if its safety classifiers decline it, instead of handing back a refusal. This
@@ -159,8 +160,9 @@ the image across turns.
 
 **`system_prompt`** defaults to a short instruction that tells the model it is
 talking to someone mid-game on a small screen, to answer briefly, and not to
-emit internal XML tags. That last clause matters when Anthropic thinking is
-disabled — it keeps stray `<thinking>` markup out of the reply. Keep it if you
+emit internal XML tags. That last clause dates from when thinking could be
+disabled and keeps stray `<thinking>` markup out of the reply on older models
+that still run without thinking. Keep it if you
 edit the prompt.
 
 ## Resetting

@@ -27,8 +27,8 @@ class TestAnthropicRequest:
         config = {
             "api_key": "sk-ant-test",
             "base_url": "https://api.anthropic.com",
-            "model": "claude-opus-5",
-            "max_tokens": 1024,
+            "model": "claude-opus-5-5",
+            "max_tokens": 4096,
             "thinking": False,
             "effort": "low",
             "server_side_fallbacks": True,
@@ -62,14 +62,27 @@ class TestAnthropicRequest:
         assert [block["type"] for block in content] == ["text"]
 
     def test_never_sends_sampling_parameters(self):
-        # Claude Opus 5 rejects temperature / top_p / top_k with a 400.
+        # The 4.7+ family rejects temperature / top_p / top_k with a 400.
         payload = self.make()["payload"]
         assert "temperature" not in payload
         assert "top_p" not in payload
         assert "top_k" not in payload
 
-    def test_thinking_off_by_default_for_latency(self):
-        assert self.make()["payload"]["thinking"] == {"type": "disabled"}
+    def test_thinking_off_omits_the_field_rather_than_disabling(self):
+        # Claude Opus 5.5 answers `{"type": "disabled"}` with a 400 at every
+        # effort level, so "off" must mean "leave it out".
+        assert "thinking" not in self.make()["payload"]
+
+    def test_never_sends_disabled_thinking_at_any_effort(self):
+        for effort in ("low", "medium", "high", "xhigh", "max"):
+            for thinking in (False, True):
+                payload = self.make(thinking=thinking, effort=effort)["payload"]
+                assert payload.get("thinking", {}).get("type") != "disabled"
+
+    def test_default_model_is_opus_5_5(self):
+        request = AnthropicProvider({"api_key": "k"}).build("SYSTEM", user())
+        assert request["payload"]["model"] == "claude-opus-5-5"
+        assert request["payload"]["output_config"] == {"effort": "low"}
 
     def test_thinking_on_uses_adaptive(self):
         assert self.make(thinking=True)["payload"]["thinking"] == {"type": "adaptive"}
@@ -99,7 +112,7 @@ class TestAnthropicResponse:
     def test_joins_text_blocks(self):
         reply = AnthropicProvider({}).parse(
             {
-                "model": "claude-opus-5",
+                "model": "claude-opus-5-5",
                 "stop_reason": "end_turn",
                 "content": [
                     {"type": "text", "text": "That is "},
@@ -109,7 +122,7 @@ class TestAnthropicResponse:
             }
         )
         assert reply.text == "That is Malenia."
-        assert reply.model == "claude-opus-5"
+        assert reply.model == "claude-opus-5-5"
         assert reply.usage["output_tokens"] == 12
 
     def test_ignores_non_text_blocks(self):
@@ -122,6 +135,27 @@ class TestAnthropicResponse:
             }
         )
         assert reply.text == "Answer."
+
+    def test_thinking_that_eats_the_whole_budget_is_a_readable_error(self):
+        # Thinking counts toward max_tokens; if it uses all of it there is no
+        # text block at all, and a blank reply would look like a bug.
+        with pytest.raises(ProviderError, match="ran out of tokens"):
+            AnthropicProvider({}).parse(
+                {
+                    "stop_reason": "max_tokens",
+                    "content": [{"type": "thinking", "thinking": ""}],
+                }
+            )
+
+    def test_truncated_reply_with_some_text_is_still_returned(self):
+        reply = AnthropicProvider({}).parse(
+            {
+                "stop_reason": "max_tokens",
+                "content": [{"type": "text", "text": "Partial answ"}],
+            }
+        )
+        assert reply.text == "Partial answ"
+        assert reply.stop_reason == "max_tokens"
 
     def test_refusal_raises_before_content_is_read(self):
         # On a refusal `content` is empty, so anything that indexed it would

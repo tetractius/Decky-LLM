@@ -30,7 +30,7 @@ class TestLoad:
         settings = Settings(settings_dir)
         data = settings.load()
         assert data["provider"] == DEFAULTS["provider"]
-        assert data["anthropic"]["model"] == "claude-opus-5"
+        assert data["anthropic"]["model"] == "claude-opus-5-5"
 
     def test_stored_values_win_but_new_keys_are_filled_in(self, settings_dir):
         # Simulates upgrading the plugin: an old file that predates a setting.
@@ -86,7 +86,7 @@ class TestUpdate:
         masked = settings.public()["anthropic"]["api_key"]
 
         # This is what the UI does when the user edits an unrelated field.
-        settings.update({"anthropic": {"api_key": masked, "model": "claude-opus-5"}})
+        settings.update({"anthropic": {"api_key": masked, "model": "claude-opus-5-5"}})
 
         assert settings.data["anthropic"]["api_key"] == "sk-ant-REALKEY99"
 
@@ -162,22 +162,21 @@ class TestValidate:
         with pytest.raises(ConfigError, match="capture strategy"):
             validate(data)
 
-    def test_rejects_high_effort_while_thinking_is_disabled(self):
-        # Claude Opus 5 answers this combination with a 400, so we catch it
-        # here rather than letting the user discover it mid-question.
+    @pytest.mark.parametrize("thinking", [False, True])
+    @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
+    def test_every_effort_is_valid_whatever_the_thinking_toggle(self, thinking, effort):
+        # The plugin never sends disabled thinking any more, so there is no
+        # effort/thinking combination for the API to reject.
         data = dict(
             DEFAULTS,
-            anthropic=dict(DEFAULTS["anthropic"], thinking=False, effort="xhigh"),
-        )
-        with pytest.raises(ConfigError, match="require thinking"):
-            validate(data)
-
-    def test_allows_high_effort_when_thinking_is_enabled(self):
-        data = dict(
-            DEFAULTS,
-            anthropic=dict(DEFAULTS["anthropic"], thinking=True, effort="max"),
+            anthropic=dict(DEFAULTS["anthropic"], thinking=thinking, effort=effort),
         )
         validate(data)
+
+    def test_rejects_unknown_effort(self):
+        data = dict(DEFAULTS, anthropic=dict(DEFAULTS["anthropic"], effort="turbo"))
+        with pytest.raises(ConfigError, match="effort"):
+            validate(data)
 
     @pytest.mark.parametrize("bad", [0, -1, "twelve", None])
     def test_rejects_nonsense_history_limit(self, bad):
