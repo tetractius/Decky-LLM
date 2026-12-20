@@ -11,6 +11,7 @@ import type {
   BackendError,
   CaptureDiagnostics,
   Envelope,
+  HistoryState,
   PluginSettings,
   Screenshot,
   SettingsPatch,
@@ -57,10 +58,10 @@ const _captureDiagnostics = callable<[], Envelope<CaptureDiagnostics>>(
   "capture_diagnostics",
 );
 const _ask = callable<[question: string], Envelope<AskResult>>("ask");
-const _getHistory = callable<
-  [],
-  Envelope<{ history: Turn[]; hasScreenshot: boolean }>
->("get_history");
+const _captureAndAsk = callable<[question: string], Envelope<AskResult>>(
+  "capture_and_ask",
+);
+const _getHistory = callable<[], Envelope<HistoryState>>("get_history");
 const _resetChat = callable<[], Envelope<{ history: Turn[] }>>("reset_chat");
 const _testProvider = callable<
   [],
@@ -79,6 +80,7 @@ export const api = {
   takeScreenshot: () => unwrap(_takeScreenshot()),
   captureDiagnostics: () => unwrap(_captureDiagnostics()),
   ask: (question: string) => unwrap(_ask(question)),
+  captureAndAsk: (question: string) => unwrap(_captureAndAsk(question)),
   getHistory: () => unwrap(_getHistory()),
   resetChat: () => unwrap(_resetChat()),
   testProvider: () => unwrap(_testProvider()),

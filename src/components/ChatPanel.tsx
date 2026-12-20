@@ -8,9 +8,10 @@ import {
   Spinner,
   TextField,
 } from "@decky/ui";
-import { FaCamera, FaCommentDots, FaExpand, FaTrash } from "react-icons/fa";
+import { FaBolt, FaCamera, FaCommentDots, FaExpand, FaTrash } from "react-icons/fa";
 
 import { ApiError, api } from "../api";
+import { askInBackground } from "../quick";
 import { CHAT_ROUTE } from "../routes";
 import { describeError, formatBytes, formatUsage, truncate } from "../lib/format";
 import type { AskResult, Screenshot, Turn } from "../types";
@@ -24,17 +25,49 @@ export function ChatPanel() {
   const [busy, setBusy] = useState<null | "capture" | "ask">(null);
   const [error, setError] = useState<string | null>(null);
   const [last, setLast] = useState<AskResult | null>(null);
+  const [quickQuestions, setQuickQuestions] = useState<string[]>([]);
+  const [closeMenu, setCloseMenu] = useState(true);
+  // A question the backend is answering that this panel did not start --
+  // typically a one-press question asked before the menu closed.
+  const [pending, setPending] = useState<string | null>(null);
+  // A screenshot taken after the conversation started, not yet sent.
+  const [freshCapture, setFreshCapture] = useState(false);
 
   // The backend owns the conversation, so re-opening the panel mid-chat has to
-  // pull the transcript rather than start from an empty local array.
+  // pull the transcript rather than start from an empty local array. While a
+  // question is in flight, keep polling until its answer lands.
   useEffect(() => {
-    api
-      .getHistory()
-      .then((state) => setHistory(state.history))
-      .catch(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      try {
+        const state = await api.getHistory();
+        if (cancelled) return;
+        setHistory(state.history);
+        setPending(state.pending);
+        if (state.pending) timer = setTimeout(load, 1000);
+      } catch {
         /* An empty panel is a fine failure mode here. */
+      }
+    };
+    void load();
+    api
+      .getSettings()
+      .then((settings) => {
+        if (cancelled) return;
+        setQuickQuestions(settings.quick_questions.filter((q) => q.trim()));
+        setCloseMenu(settings.quick_close_menu);
+      })
+      .catch(() => {
+        /* No presets is a fine failure mode too. */
       });
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, []);
+
+  const idle = busy === null && pending === null;
 
   const run = async (kind: "capture" | "ask", work: () => Promise<void>) => {
     setBusy(kind);
@@ -55,7 +88,24 @@ export function ChatPanel() {
   const onCapture = () =>
     run("capture", async () => {
       setScreenshot(await api.takeScreenshot());
+      setFreshCapture(history.length > 0);
     });
+
+  const onQuick = (preset: string) => {
+    if (closeMenu) {
+      // The menu closes and this panel unmounts; the answer comes back as a
+      // toast. See src/quick.ts.
+      void askInBackground(preset);
+      return;
+    }
+    void run("ask", async () => {
+      const result = await api.captureAndAsk(preset);
+      if (result.screenshot) setScreenshot(result.screenshot);
+      setFreshCapture(false);
+      setLast(result);
+      setHistory(result.history);
+    });
+  };
 
   const onAsk = () =>
     run("ask", async () => {
@@ -68,6 +118,7 @@ export function ChatPanel() {
       setLast(result);
       setHistory(result.history);
       setQuestion("");
+      setFreshCapture(false);
     });
 
   const onReset = () =>
@@ -76,6 +127,7 @@ export function ChatPanel() {
       setHistory([]);
       setScreenshot(null);
       setLast(null);
+      setFreshCapture(false);
     });
 
   const openFullChat = () => {
@@ -85,11 +137,46 @@ export function ChatPanel() {
 
   return (
     <>
+      {quickQuestions.length > 0 && (
+        <PanelSection title="Quick questions">
+          {quickQuestions.map((preset, index) => (
+            <PanelSectionRow key={`${index}-${preset}`}>
+              <ButtonItem
+                layout="below"
+                disabled={!idle}
+                onClick={() => onQuick(preset)}
+              >
+                <FaBolt style={{ marginRight: 8 }} />
+                {preset}
+              </ButtonItem>
+            </PanelSectionRow>
+          ))}
+          <PanelSectionRow>
+            <div style={{ fontSize: 12, opacity: 0.7 }}>
+              {closeMenu
+                ? "Captures the game and asks. The menu closes and the answer pops up as a notification; tap it to read the rest."
+                : "Captures the current frame and asks in one press."}
+            </div>
+          </PanelSectionRow>
+        </PanelSection>
+      )}
+
+      {pending && busy === null && (
+        <PanelSection title="Answering">
+          <PanelSectionRow>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+              <Spinner style={{ height: 16, flexShrink: 0 }} />
+              <span>{pending}</span>
+            </div>
+          </PanelSectionRow>
+        </PanelSection>
+      )}
+
       <PanelSection title="Screenshot">
         <PanelSectionRow>
           <ButtonItem
             layout="below"
-            disabled={busy !== null}
+            disabled={!idle}
             onClick={onCapture}
           >
             <FaCamera style={{ marginRight: 8 }} />
@@ -114,6 +201,7 @@ export function ChatPanel() {
               )}
               <div style={{ fontSize: 12, opacity: 0.7 }}>
                 {screenshot.strategy} · {formatBytes(screenshot.sizeBytes)}
+                {freshCapture ? " · goes with your next question" : ""}
               </div>
             </Focusable>
           </PanelSectionRow>
@@ -126,7 +214,7 @@ export function ChatPanel() {
             label="Your question"
             placeholder="What boss is this and how do I beat it?"
             value={question}
-            disabled={busy !== null}
+            disabled={!idle}
             onChange={(e) => setQuestion(e.target.value)}
           />
         </PanelSectionRow>
@@ -134,7 +222,7 @@ export function ChatPanel() {
         <PanelSectionRow>
           <ButtonItem
             layout="below"
-            disabled={busy !== null || question.trim().length === 0}
+            disabled={!idle || question.trim().length === 0}
             onClick={onAsk}
           >
             {busy === "ask" ? (
@@ -191,7 +279,7 @@ export function ChatPanel() {
           </PanelSectionRow>
 
           <PanelSectionRow>
-            <ButtonItem layout="below" disabled={busy !== null} onClick={onReset}>
+            <ButtonItem layout="below" disabled={!idle} onClick={onReset}>
               <FaTrash style={{ marginRight: 8 }} />
               New conversation
             </ButtonItem>

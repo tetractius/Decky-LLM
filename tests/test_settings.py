@@ -178,6 +178,27 @@ class TestValidate:
         with pytest.raises(ConfigError, match="effort"):
             validate(data)
 
+    def test_default_quick_questions_are_valid_and_present(self):
+        validate(DEFAULTS)
+        assert len(DEFAULTS["quick_questions"]) >= 1
+        assert DEFAULTS["quick_close_menu"] is True
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            "What is this?",
+            [1, 2],
+            ["q"] * 7,
+            ["x" * 201],
+        ],
+    )
+    def test_rejects_bad_quick_questions(self, bad):
+        with pytest.raises(ConfigError):
+            validate(dict(DEFAULTS, quick_questions=bad))
+
+    def test_quick_questions_can_be_emptied(self):
+        validate(dict(DEFAULTS, quick_questions=[]))
+
     @pytest.mark.parametrize("bad", [0, -1, "twelve", None])
     def test_rejects_nonsense_history_limit(self, bad):
         with pytest.raises(ConfigError):

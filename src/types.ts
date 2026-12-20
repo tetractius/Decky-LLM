@@ -66,6 +66,10 @@ export interface PluginSettings {
   history_limit: number;
   resend_image_each_turn: boolean;
   request_timeout: number;
+  /** One-press buttons: each captures the frame and asks this question. */
+  quick_questions: string[];
+  /** Close the quick-access menu before a one-press capture. */
+  quick_close_menu: boolean;
   anthropic: AnthropicSettings;
   openai: OpenAISettings;
   ollama: OllamaSettings;
@@ -112,6 +116,15 @@ export interface AskResult {
   stopReason: string;
   usage: Usage;
   history: Turn[];
+  /** Present only for `capture_and_ask`. */
+  screenshot?: Screenshot;
+}
+
+export interface HistoryState {
+  history: Turn[];
+  hasScreenshot: boolean;
+  /** The question being answered right now, or null when idle. */
+  pending: string | null;
 }
 
 export interface CaptureDiagnostics {

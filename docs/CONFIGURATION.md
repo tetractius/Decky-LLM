@@ -9,6 +9,16 @@ directly if you prefer — restart the loader afterwards
 > mode `0600` inside a `0700` directory. Do not commit it, and do not paste it
 > into a bug report.
 
+## Quick questions
+
+| Setting | Default | Notes |
+|---|---|---|
+| `quick_questions` | 4 presets | One button each in the panel, up to 6. Each press captures the current frame and asks that question. An empty list hides the section. |
+| `quick_close_menu` | `on` | Close the menu before capturing, so the screenshot shows the game rather than the menu. The answer arrives as a notification; tap it to open the full chat. Turn off to stay in the menu and read the answer there. |
+
+A quick question continues the current conversation, with the fresh
+screenshot attached. Use **New conversation** when you switch games.
+
 ## Provider
 
 ### `provider`

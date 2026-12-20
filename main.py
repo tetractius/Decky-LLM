@@ -143,8 +143,16 @@ class Plugin:
         return await off_thread(self.chat.ask, question)
 
     @result
+    async def capture_and_ask(self, question: str) -> Dict[str, Any]:
+        return await off_thread(self.chat.capture_and_ask, question)
+
+    @result
     async def get_history(self) -> Dict[str, Any]:
-        return {"history": self.chat.history(), "hasScreenshot": self.chat.screenshot_path is not None}
+        return {
+            "history": self.chat.history(),
+            "hasScreenshot": self.chat.screenshot_path is not None,
+            "pending": self.chat.pending,
+        }
 
     @result
     async def reset_chat(self) -> Dict[str, Any]:

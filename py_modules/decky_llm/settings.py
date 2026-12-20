@@ -28,6 +28,17 @@ DEFAULT_SYSTEM_PROMPT = (
     "Do not include internal or system XML tags in your response."
 )
 
+DEFAULT_QUICK_QUESTIONS = (
+    "What am I looking at?",
+    "What should I do next?",
+    "How do I beat this?",
+    "Translate the text on screen.",
+)
+
+#: Most one-press buttons the panel will show, and the longest label allowed.
+MAX_QUICK_QUESTIONS = 6
+MAX_QUICK_QUESTION_LENGTH = 200
+
 #: Every setting the plugin understands, with its default value.
 DEFAULTS: Dict[str, Any] = {
     "provider": "anthropic",
@@ -39,6 +50,12 @@ DEFAULTS: Dict[str, Any] = {
     # for it once is enough.
     "resend_image_each_turn": False,
     "request_timeout": 90,
+    # One-press buttons in the quick-access panel. Each captures the current
+    # frame and asks this question, so the common case needs no typing.
+    "quick_questions": list(DEFAULT_QUICK_QUESTIONS),
+    # Close the quick-access menu before a one-press capture, so the frame is
+    # the game rather than the menu, and the answer arrives as a toast.
+    "quick_close_menu": True,
     "anthropic": {
         "api_key": "",
         "base_url": "https://api.anthropic.com",
@@ -161,6 +178,20 @@ def validate(data: Dict[str, Any]) -> None:
         raise ConfigError(
             f"Unknown Anthropic effort {effort!r}. "
             f"Pick one of: {', '.join(ANTHROPIC_EFFORTS)}."
+        )
+
+    questions = data.get("quick_questions")
+    if not isinstance(questions, list) or not all(
+        isinstance(q, str) for q in questions
+    ):
+        raise ConfigError("quick_questions must be a list of questions.")
+    if len(questions) > MAX_QUICK_QUESTIONS:
+        raise ConfigError(
+            f"At most {MAX_QUICK_QUESTIONS} quick questions fit in the panel."
+        )
+    if any(len(q) > MAX_QUICK_QUESTION_LENGTH for q in questions):
+        raise ConfigError(
+            f"Keep each quick question under {MAX_QUICK_QUESTION_LENGTH} characters."
         )
 
     for key in ("history_limit", "request_timeout"):

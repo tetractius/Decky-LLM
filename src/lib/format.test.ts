@@ -6,6 +6,7 @@ import {
   formatUsage,
   looksMasked,
   providerLabel,
+  toastPreview,
   toPositiveInt,
   truncate,
 } from "./format";
@@ -121,5 +122,23 @@ describe("providerLabel", () => {
 
   it("passes through anything else unchanged", () => {
     expect(providerLabel("mystery")).toBe("mystery");
+  });
+});
+
+describe("toastPreview", () => {
+  it("flattens Markdown and whitespace into one line", () => {
+    expect(toastPreview("## Boss\n\n**Malenia** -- dodge   the\nwaterfowl")).toBe(
+      "Boss Malenia -- dodge the waterfowl",
+    );
+  });
+
+  it("cuts long replies with an ellipsis", () => {
+    const preview = toastPreview("word ".repeat(100), 40);
+    expect(preview.length).toBe(40);
+    expect(preview.endsWith("…")).toBe(true);
+  });
+
+  it("says so when the reply is empty", () => {
+    expect(toastPreview("   ")).toBe("(empty reply)");
   });
 });

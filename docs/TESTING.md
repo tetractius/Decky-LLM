@@ -98,6 +98,16 @@ layout — it is the part CI cannot reach.
 10. Close the menu. Confirm the game is responsive and never lost focus.
 11. Reopen the panel. Confirm the conversation is still there — state lives in
     the backend, so this must survive the panel unmounting.
+12. Tap a **quick question**. Expect the menu to close, then a notification
+    with the start of the answer within a few seconds. Tap the notification:
+    the full chat opens with the whole answer.
+13. Reopen the panel and check the thumbnail from step 12 shows the game with
+    **no menu over it**. If the menu still appears, raise
+    `MENU_CLOSE_DELAY_MS` in `src/quick.ts`.
+14. Tap a quick question and immediately reopen the menu. Expect an
+    **Answering** row with a spinner, replaced by the answer when it lands.
+15. In the same conversation, **Capture again** on a different frame and ask a
+    follow-up. Expect the answer to be about the *new* frame.
 
 Also worth checking once per release:
 

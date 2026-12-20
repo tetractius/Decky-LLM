@@ -40,6 +40,9 @@ const STRATEGY_OPTIONS: { data: CaptureStrategy; label: string }[] = [
   { data: "import", label: "ImageMagick import (X11)" },
 ];
 
+/** Must match MAX_QUICK_QUESTIONS in py_modules/decky_llm/settings.py. */
+const QUICK_QUESTION_SLOTS = 6;
+
 const EFFORT_OPTIONS = ["low", "medium", "high", "xhigh", "max"].map((data) => ({
   data,
   label: data,
@@ -118,6 +121,7 @@ export function SettingsPanel() {
       system_prompt: draft.system_prompt,
       history_limit: draft.history_limit,
       request_timeout: draft.request_timeout,
+      quick_questions: draft.quick_questions.map((q) => q.trim()).filter(Boolean),
       anthropic: withoutMask(draft.anthropic),
       openai: withoutMask(draft.openai),
       ollama: withoutMask(draft.ollama),
@@ -397,6 +401,38 @@ export function SettingsPanel() {
             </Focusable>
           </PanelSectionRow>
         )}
+      </PanelSection>
+
+      <PanelSection title="Quick questions">
+        <PanelSectionRow>
+          <ToggleField
+            label="Close menu to capture"
+            description="Keeps the menu out of the screenshot; the answer arrives as a notification. Turn off to stay in the menu and read the answer there."
+            checked={draft.quick_close_menu}
+            onChange={(value) => apply({ quick_close_menu: value })}
+          />
+        </PanelSectionRow>
+        {Array.from({ length: QUICK_QUESTION_SLOTS }, (_, index) => (
+          <PanelSectionRow key={index}>
+            <TextField
+              label={`Button ${index + 1}`}
+              value={draft.quick_questions[index] ?? ""}
+              onChange={(e) => {
+                const next = Array.from(
+                  { length: QUICK_QUESTION_SLOTS },
+                  (_, i) => draft.quick_questions[i] ?? "",
+                );
+                next[index] = e.target.value;
+                edit({ quick_questions: next });
+              }}
+            />
+          </PanelSectionRow>
+        ))}
+        <PanelSectionRow>
+          <div style={{ fontSize: 12, opacity: 0.7 }}>
+            Leave a slot empty to hide it. Save changes at the bottom.
+          </div>
+        </PanelSectionRow>
       </PanelSection>
 
       <PanelSection title="Conversation">

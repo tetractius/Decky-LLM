@@ -138,6 +138,121 @@ class TestScreenshotAttachment:
         assert provider.calls[0]["messages"][0]["image"] is None
 
 
+    def test_a_new_capture_mid_conversation_goes_with_the_next_question(
+        self, session, use_provider
+    ):
+        # Regression: "Capture again" used to be ignored once any earlier turn
+        # carried an image, so Claude kept answering about the old frame.
+        provider = use_provider(FakeProvider())
+        self._attach(session)
+        session.ask("What is this?")
+
+        newer = {"media_type": "image/jpeg", "data": "TkVXRVI="}
+        session._image = newer
+        session._image_sent = False  # what take_screenshot() does
+        session.ask("And this one?")
+
+        assert provider.calls[1]["messages"][-1]["image"] == newer
+
+    def test_a_new_capture_is_sent_once_not_on_every_follow_up(
+        self, session, use_provider
+    ):
+        provider = use_provider(FakeProvider())
+        self._attach(session)
+        session.ask("What is this?")
+        session.ask("Anything else?")
+        assert provider.calls[1]["messages"][-1]["image"] is None
+
+    def test_a_failed_request_keeps_the_screenshot_unsent(self, session, use_provider):
+        use_provider(FakeProvider(error=ProviderError("Overloaded.")))
+        self._attach(session)
+        with pytest.raises(ProviderError):
+            session.ask("What is this?")
+
+        provider = use_provider(FakeProvider())
+        session.ask("What is this?")
+        assert provider.calls[0]["messages"][-1]["image"] == IMAGE
+
+
+class TestCaptureAndAsk:
+    def _fake_capture(self, session, monkeypatch, calls):
+        def take():
+            calls.append("capture")
+            session._image = IMAGE
+            session._image_sent = False
+            return {"strategy": "fake", "sizeBytes": 10, "preview": None}
+
+        monkeypatch.setattr(session, "take_screenshot", take)
+
+    def test_captures_then_asks_with_the_fresh_frame(
+        self, session, use_provider, monkeypatch
+    ):
+        provider = use_provider(FakeProvider("A dragon."))
+        calls = []
+        self._fake_capture(session, monkeypatch, calls)
+
+        result = session.capture_and_ask("What am I looking at?")
+
+        assert calls == ["capture"]
+        assert provider.calls[0]["messages"][-1]["image"] == IMAGE
+        assert result["reply"] == "A dragon."
+        assert result["screenshot"]["strategy"] == "fake"
+
+    def test_blank_question_costs_no_capture(self, session, use_provider, monkeypatch):
+        use_provider(FakeProvider())
+        calls = []
+        self._fake_capture(session, monkeypatch, calls)
+        with pytest.raises(ConfigError):
+            session.capture_and_ask("   ")
+        assert calls == []
+
+    def test_a_failed_capture_asks_nothing(self, session, use_provider, monkeypatch):
+        provider = use_provider(FakeProvider())
+
+        def broken():
+            raise ConfigError("No capture method worked.")
+
+        monkeypatch.setattr(session, "take_screenshot", broken)
+        with pytest.raises(ConfigError, match="capture"):
+            session.capture_and_ask("What am I looking at?")
+        assert provider.calls == []
+        assert session.turns == []
+
+
+class TestOneQuestionAtATime:
+    def test_a_second_question_while_one_is_in_flight_is_refused(
+        self, session, use_provider
+    ):
+        seen = {}
+
+        class Reentrant(FakeProvider):
+            def complete(inner, system, messages):
+                seen["pending"] = session.pending
+                with pytest.raises(ConfigError, match="Still answering"):
+                    session.ask("Me too?")
+                return super().complete(system, messages)
+
+        provider = use_provider(Reentrant())
+        session.ask("First?")
+
+        assert seen["pending"] == "First?"
+        assert len(provider.calls) == 1
+        assert [turn.text for turn in session.turns] == ["First?", "Answer."]
+
+    def test_pending_clears_after_success_and_failure(self, session, use_provider):
+        use_provider(FakeProvider())
+        session.ask("One?")
+        assert session.pending is None
+
+        use_provider(FakeProvider(error=ProviderError("Nope.")))
+        with pytest.raises(ProviderError):
+            session.ask("Two?")
+        assert session.pending is None
+        # And the lock was released, so the next question goes through.
+        use_provider(FakeProvider())
+        session.ask("Three?")
+
+
 class TestHistoryWindow:
     def test_only_the_recent_window_is_resent(self, session, use_provider):
         provider = use_provider(FakeProvider())
@@ -163,6 +278,20 @@ class TestHistoryWindow:
 
         sent = provider.calls[-1]["messages"]
         assert any(m["image"] == IMAGE for m in sent)
+
+    def test_the_latest_screenshot_is_the_one_kept(self, session, use_provider):
+        provider = use_provider(FakeProvider())
+        session.settings.update({"history_limit": 2})
+        session._image = IMAGE
+        session.ask("question 0")
+        newer = {"media_type": "image/jpeg", "data": "TkVXRVI="}
+        session._image, session._image_sent = newer, False
+        for i in range(1, 4):
+            session.ask(f"question {i}")
+
+        sent = provider.calls[-1]["messages"]
+        assert any(m["image"] == newer for m in sent)
+        assert not any(m["image"] == IMAGE for m in sent)
 
 
 class TestPreview:

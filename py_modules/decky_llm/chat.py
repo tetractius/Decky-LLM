@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import glob
 import os
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -54,6 +55,16 @@ class ChatSession:
         self.turns: List[Turn] = []
         self.screenshot_path: Optional[str] = None
         self._image: Optional[Dict[str, str]] = None
+        # Whether `_image` has gone out with a question yet. Tracked per
+        # capture, so a fresh "Capture again" mid-conversation is sent with
+        # the next question instead of being silently ignored.
+        self._image_sent = False
+        # The question currently being answered, so a panel that was closed
+        # and reopened mid-request can show that something is in flight.
+        self.pending: Optional[str] = None
+        # One question at a time: the chat panel and the full-screen page can
+        # both send, and interleaved turns would scramble the transcript.
+        self._ask_lock = threading.Lock()
 
     # -- state ----------------------------------------------------------
 
@@ -61,6 +72,7 @@ class ChatSession:
         self.turns = []
         self.screenshot_path = None
         self._image = None
+        self._image_sent = False
 
     def history(self) -> List[Dict[str, Any]]:
         return [turn.public() for turn in self.turns]
@@ -77,6 +89,7 @@ class ChatSession:
         shot = capture_mod.capture(self.runtime_dir, config)
         self.screenshot_path = shot.path
         self._image = encode_image(shot.path)
+        self._image_sent = False
         self._prune_captures()
 
         logger.info(
@@ -146,12 +159,38 @@ class ChatSession:
 
     # -- asking ---------------------------------------------------------
 
+    def capture_and_ask(self, question: str) -> Dict[str, Any]:
+        """One-press flow: grab the current frame, then ask about it.
+
+        The question is checked first so an empty preset does not cost a
+        capture. A failed capture raises before anything is sent, so the
+        question is never asked about a stale frame.
+        """
+        if not (question or "").strip():
+            raise ConfigError("Type a question first.")
+        screenshot = self.take_screenshot()
+        result = self.ask(question)
+        result["screenshot"] = screenshot
+        return result
+
     def ask(self, question: str) -> Dict[str, Any]:
         """Send `question` (plus the screenshot, when appropriate) and reply."""
         question = (question or "").strip()
         if not question:
             raise ConfigError("Type a question first.")
 
+        if not self._ask_lock.acquire(blocking=False):
+            raise ConfigError(
+                "Still answering the previous question. Wait for it to finish."
+            )
+        try:
+            self.pending = question
+            return self._ask_locked(question)
+        finally:
+            self.pending = None
+            self._ask_lock.release()
+
+    def _ask_locked(self, question: str) -> Dict[str, Any]:
         data = self.settings.data
 
         # Build the provider before touching the transcript: a missing API key
@@ -163,10 +202,10 @@ class ChatSession:
         )
 
         attach_image: Optional[Dict[str, str]] = None
-        if self._image is not None:
-            first_turn = not any(turn.image for turn in self.turns)
-            if first_turn or data.get("resend_image_each_turn", False):
-                attach_image = self._image
+        if self._image is not None and (
+            not self._image_sent or data.get("resend_image_each_turn", False)
+        ):
+            attach_image = self._image
 
         self.turns.append(Turn(role="user", text=question, image=attach_image))
         wire = self._wire_messages(int(data.get("history_limit", 12)))
@@ -179,6 +218,8 @@ class ChatSession:
             self.turns.pop()
             raise
 
+        if attach_image is not None:
+            self._image_sent = True
         self.turns.append(Turn(role="assistant", text=reply.text))
         return {
             "reply": reply.text,
@@ -192,13 +233,14 @@ class ChatSession:
     def _wire_messages(self, limit: int) -> List[Dict[str, Any]]:
         """The trailing window of turns to send, in provider-neutral form.
 
-        The window always keeps the turn carrying the screenshot, even when it
-        has scrolled out of `limit` -- otherwise a long conversation silently
-        loses the image it is about.
+        The window always keeps the turn carrying the latest screenshot, even
+        when it has scrolled out of `limit` -- otherwise a long conversation
+        silently loses the image it is about. Older screenshots that are still
+        inside the window are sent as they are.
         """
         window = self.turns[-limit:] if limit > 0 else list(self.turns)
 
-        image_turn = next((turn for turn in self.turns if turn.image), None)
+        image_turn = next((turn for turn in reversed(self.turns) if turn.image), None)
         # Identity, not equality: two turns with the same text and timestamp
         # would compare equal as dataclasses and hide a real omission.
         if image_turn is not None and not any(turn is image_turn for turn in window):

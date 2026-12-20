@@ -12,10 +12,17 @@ Bring your own API key. Nothing is sent anywhere except the provider you pick.
 ## What it does
 
 1. Open the Quick Access Menu (the `···` button) and pick **Decky LLM**.
-2. **Capture current frame** — grabs what is on screen right now.
-3. Type a question. The screenshot goes along with it.
-4. Keep asking follow-ups; the conversation and the screenshot stay in context.
+2. Tap a **quick question** — *What am I looking at?*, *What should I do next?*,
+   *How do I beat this?*, *Translate the text on screen.* The menu closes, the
+   plugin screenshots the game, and the answer pops up as a notification. Tap
+   it to read the whole thing. No typing.
+3. Or do it by hand: **Capture current frame**, type any question, and the
+   screenshot goes along with it.
+4. Keep asking follow-ups; the conversation stays in context. Capture again at
+   any point and the new frame goes with your next question.
 5. Close the menu. The game never left the foreground.
+
+The quick questions are yours to change in **Settings → Quick questions**.
 
 ## Providers
 

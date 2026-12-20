@@ -51,6 +51,17 @@ export function describeError(error: {
   return `${message} (${truncate(detail, 180)})`;
 }
 
+/** A reply squeezed into a toast: whitespace collapsed, Markdown emphasis
+ *  and heading markers dropped, cut to `max` characters. */
+export function toastPreview(reply: string, max = 140): string {
+  const flat = reply
+    .replace(/^#+\s*/gm, "")
+    .replace(/[*_`]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return flat ? truncate(flat, max) : "(empty reply)";
+}
+
 export function truncate(text: string, max: number): string {
   if (max <= 1) return text.slice(0, Math.max(0, max));
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
