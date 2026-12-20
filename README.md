@@ -1,51 +1,109 @@
 # Decky LLM
 
-A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin that
-screenshots the frame you are looking at, lets you ask questions about it, and
-gets out of the way so you can keep playing.
+Ask an AI about the game you're playing, without leaving it.
 
-Built for handhelds running a gamescope session — Steam Deck on SteamOS, ROG
-Ally X on Bazzite — and works in Desktop Mode too.
+A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin for
+handhelds running a gamescope session — Steam Deck on SteamOS, ROG Ally on
+Bazzite. Tap a button: it screenshots the frame you're looking at, asks your
+question about it, and the answer pops up as a notification while the game
+keeps running.
 
-Bring your own API key. Nothing is sent anywhere except the provider you pick.
+Works with **Claude**, **OpenAI**, or your own **llama.cpp** / **Ollama**
+server. Bring your own API key; nothing is sent anywhere except the provider
+you pick.
 
-## What it does
+## 1. Install
 
-1. Open the Quick Access Menu (the `···` button) and pick **Decky LLM**.
-2. Tap a **quick question** — *What am I looking at?*, *What should I do next?*,
-   *How do I beat this?*, *Translate the text on screen.* The menu closes, the
-   plugin screenshots the game, and the answer pops up as a notification. Tap
-   it to read the whole thing. No typing.
-3. Or do it by hand: **Capture current frame**, type any question, and the
-   screenshot goes along with it.
-4. Keep asking follow-ups; the conversation stays in context. Capture again at
-   any point and the new frame goes with your next question.
-5. Close the menu. The game never left the foreground.
+You need [Decky Loader](https://decky.xyz) already installed (Bazzite:
+`ujust install-decky`).
 
-The quick questions are yours to change in **Settings → Quick questions**.
+### The easy way: the installer
 
-## Providers
+Switch to **Desktop Mode**, open **Konsole**, and paste:
 
-| Provider | What you need | Default model |
+```bash
+curl -fsSL https://raw.githubusercontent.com/tetractius/Decky-LLM/main/install.sh | bash
+```
+
+It downloads the latest release, installs it into Decky, and then asks which
+AI you want to use. Paste your API key there — much easier than typing it with
+a gamepad later. It checks the key works, restarts Decky, and you're done:
+go back to Game Mode.
+
+- It asks for your password once, to write into Decky's folder. On a Steam
+  Deck that has never had one, run `passwd` first.
+- Run the same line again to **update**. Your settings and keys are kept.
+- To **uninstall**: `... | bash -s -- --uninstall` (add `--purge` to also
+  delete your settings and API keys).
+
+### Without a terminal: from Decky itself
+
+In Game Mode: `···` → plug icon → gear → turn on **Developer mode** →
+**Developer** tab → **Install Plugin from URL**, and enter:
+
+```
+https://github.com/tetractius/Decky-LLM/releases/latest/download/decky-llm.zip
+```
+
+(Or download that ZIP and use **Install Plugin from ZIP**.) Then set up your
+provider in the plugin's Settings, as below.
+
+More detail, troubleshooting and manual install: [docs/INSTALL.md](docs/INSTALL.md).
+
+## 2. Set up your AI provider
+
+If the installer already asked you, skip this. Otherwise: `···` → plug icon
+→ **Decky LLM** → **Settings** → **Provider**.
+
+| Provider | What you need |
+|---|---|
+| **Claude** (Anthropic) | An API key from [console.anthropic.com](https://console.anthropic.com) |
+| **OpenAI** | An API key from [platform.openai.com](https://platform.openai.com) |
+| **llama.cpp** | `llama-server` running a vision model on your network, started with `--mmproj` and `--host 0.0.0.0`. No key needed |
+| **Ollama** | An Ollama server on your network with a vision model pulled, started with `OLLAMA_HOST=0.0.0.0`. No key needed |
+
+Then tap **Test provider** — it sends one tiny request per model and tells you
+each one answered.
+
+### Three model levels: Fast, Balanced, Best
+
+Every provider has three model levels, and you choose which model sits on each:
+
+| Level | Claude default | Meant for |
 |---|---|---|
-| **Claude** (Anthropic) | An API key from [console.anthropic.com](https://console.anthropic.com) | `claude-opus-5-5` |
-| **OpenAI** | An API key from [platform.openai.com](https://platform.openai.com) | `gpt-4o` |
-| **Ollama** | A reachable Ollama server with a vision model pulled | `llama3.2-vision` |
+| **Fast** | Haiku 5.5 | Quick questions — cheap and quick |
+| **Balanced** | Sonnet 5.5 | Harder questions |
+| **Best** | Opus 5.5 | Tricky, open-ended questions you type yourself |
 
-Any OpenAI-compatible gateway works too — point the OpenAI **Base URL** at it.
+Quick questions use **Fast** unless you say otherwise. Typed questions use the
+level picked in the **Model** dropdown next to **Ask** (Best by default). On
+OpenAI or a self-hosted server, set the three levels to whatever models you
+have — or the same model on all three.
 
-API keys are stored in Decky's per-plugin settings directory, in a file with
-mode `0600`. The frontend is never given a key: it only ever receives a masked
-form like `****k4Fa`, and the backend ignores a masked value sent back to it.
+## 3. Use it
 
-## Install
+`···` → plug icon → **Decky LLM**.
 
-Grab `decky-llm.zip` from the
-[releases page](https://github.com/tetractius/Decky-LLM/releases) and install it
-through Decky's **Developer → Install Plugin from ZIP**.
+**Quick questions — one press, no typing.** The panel opens with buttons
+like *What am I looking at?*, *What should I do next?*, *How do I beat this?*
+and *Translate the text on screen.*, each showing the model that will answer.
+Tap one: the menu closes, the plugin screenshots the game, and the answer pops
+up as a notification. Tap the notification to read the whole answer.
 
-Full instructions, including how to enable developer mode and how to install
-over SSH: **[docs/INSTALL.md](docs/INSTALL.md)**.
+**Your own question.** **Capture current frame**, type your question, pick a
+**Model**, tap **Ask**. Follow-ups keep the conversation; **Capture again**
+any time and the new frame goes with your next question. **Open full chat**
+shows everything on one big screen. Start over with **New conversation**.
+
+**Make the quick questions yours.** **Settings → Quick questions**: edit the
+text, choose which level answers each one (**Answered by**: Fast, Balanced or
+Best — so a "Plan my build" question can go to Opus while "What is this?"
+stays on Haiku), add new ones (up to 8) or remove them, then **Save quick
+questions**.
+
+**What it costs.** Each answer shows its token count. On Claude, a quick
+question on Haiku 5.5 costs a fraction of a cent; a typed question on
+Opus 5.5 at the default low effort is around a cent or two.
 
 ## Build from source
 

@@ -139,12 +139,14 @@ class Plugin:
     # -- chat -----------------------------------------------------------
 
     @result
-    async def ask(self, question: str) -> Dict[str, Any]:
-        return await off_thread(self.chat.ask, question)
+    async def ask(self, question: str, tier: str | None = None) -> Dict[str, Any]:
+        return await off_thread(self.chat.ask, question, tier)
 
     @result
-    async def capture_and_ask(self, question: str) -> Dict[str, Any]:
-        return await off_thread(self.chat.capture_and_ask, question)
+    async def capture_and_ask(
+        self, question: str, tier: str | None = None
+    ) -> Dict[str, Any]:
+        return await off_thread(self.chat.capture_and_ask, question, tier)
 
     @result
     async def get_history(self) -> Dict[str, Any]:
@@ -162,11 +164,16 @@ class Plugin:
     # -- provider helpers -----------------------------------------------
 
     @result
-    async def test_provider(self) -> Dict[str, Any]:
-        """Send a tiny text-only request to prove the key and model work."""
+    async def test_provider(self, tier: str | None = None) -> Dict[str, Any]:
+        """Send a tiny text-only request to prove the key and model work.
+
+        Tests one model level -- the typed-question level unless `tier` says
+        otherwise.
+        """
         data = self.settings.data
         provider = build_provider(
-            self.settings.provider_config(), timeout=float(data.get("request_timeout", 90))
+            self.settings.provider_config(tier=tier),
+            timeout=float(data.get("request_timeout", 90)),
         )
         reply = await off_thread(
             provider.complete,

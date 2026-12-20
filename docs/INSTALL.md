@@ -16,28 +16,68 @@ icon at the bottom of the menu.
 
 ## Install the plugin
 
-### Option A — from a ZIP (recommended)
+### Option A — the installer (easiest)
 
-1. Download `decky-llm.zip` from the
-   [releases page](https://github.com/tetractius/Decky-LLM/releases).
-2. Put it somewhere the device can read it (a USB stick, `~/Downloads`, or
-   `scp` it over).
-3. In Game Mode: `···` → plug icon → gear icon → **Settings**.
-4. Turn on **Developer mode**.
-5. A **Developer** tab appears. Open it → **Install Plugin from ZIP**.
-6. Point it at the ZIP and confirm.
+In **Desktop Mode**, open **Konsole** and run:
 
-Decky installs to `~/homebrew/plugins/decky-llm` and reloads. **Decky LLM**
-should now be in the plugin list.
+```bash
+curl -fsSL https://raw.githubusercontent.com/tetractius/Decky-LLM/main/install.sh | bash
+```
 
-### Option B — from the plugin store
+It:
+
+1. checks Decky Loader is installed,
+2. downloads the latest `decky-llm.zip` from the releases page and checks it is
+   really this plugin,
+3. installs it into `~/homebrew/plugins/decky-llm` (asking for your password —
+   on a Steam Deck with none set, run `passwd` first),
+4. asks which provider to use and takes your API key or server address. Paste
+   the key with **Ctrl+Shift+V**; it is not shown on screen and never appears
+   on a command line,
+5. checks the key or server answers, and
+6. restarts Decky.
+
+Options (put them after `bash -s --`, e.g. `... | bash -s -- --no-setup`):
+
+| Option | Does |
+|---|---|
+| `--version v0.2.0` | Install that release instead of the latest |
+| `--zip PATH` | Install a ZIP you already have, without downloading |
+| `--no-setup` | Skip the provider questions |
+| `--uninstall` | Remove the plugin; add `--purge` to delete settings and keys too |
+
+If you would rather read it before running it — reasonable for anything piped
+into `bash` — download it first:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/tetractius/Decky-LLM/main/install.sh
+less install.sh
+bash install.sh
+```
+
+### Option B — Install Plugin from URL (no terminal)
+
+1. In Game Mode: `···` → plug icon → gear icon → **Settings**.
+2. Turn on **Developer mode**.
+3. Open the **Developer** tab → **Install Plugin from URL**.
+4. Enter
+   `https://github.com/tetractius/Decky-LLM/releases/latest/download/decky-llm.zip`
+   and confirm.
+
+### Option C — from a ZIP
+
+As B, but download `decky-llm.zip` from the
+[releases page](https://github.com/tetractius/Decky-LLM/releases), put it on
+the device, and use **Install Plugin from ZIP**.
+
+### Option D — from the plugin store
 
 Once the plugin is accepted into the
 [decky-plugin-database](https://github.com/SteamDeckHomebrew/decky-plugin-database),
 it appears in the built-in store: `···` → plug icon → shop icon → search for
 **Decky LLM** → **Install**. No developer mode needed.
 
-### Option C — over SSH
+### Option E — over SSH
 
 See [BUILDING.md § Deploying to a device over SSH](BUILDING.md#deploying-to-a-device-over-ssh).
 
@@ -62,14 +102,13 @@ If none is found:
 ## First run
 
 1. `···` → plug icon → **Decky LLM**.
-2. Tap **Settings**.
-3. Pick your provider, paste an API key, tap **Save changes**.
-4. Tap **Test provider**. A green line saying the model replied means you are
-   set.
-5. Tap **Test capture**. It reports what the capture layer can see and takes a
+2. If the installer did not set up a provider: tap **Settings**, pick your
+   provider, enter the key or server URL, tap **Save changes**.
+3. Tap **Test provider**. It asks every model on the Fast / Balanced / Best
+   levels for a one-word reply and lists who answered.
+4. Tap **Test capture**. It reports what the capture layer can see and takes a
    test shot.
-6. Tap **Back to chat**, then **Capture current frame**, type a question, and
-   **Ask**.
+5. Tap **Back to chat**, start a game, and tap a quick question.
 
 If **Test capture** fails, see
 [CONFIGURATION.md § Capture](CONFIGURATION.md#capture).
@@ -88,13 +127,19 @@ reads them from Decky rather than hard-coding them.
 
 ## Updating
 
-Install the newer ZIP the same way — Decky replaces the old directory. Settings
+Run the installer again (add `--no-setup` to skip the questions), or install
+the newer ZIP the same way as before — the old directory is replaced. Settings
 survive, because they live outside the plugin directory. New settings
 introduced by an update get their default values automatically.
 
 ## Uninstalling
 
-`···` → plug icon → gear icon → find **Decky LLM** → **Uninstall**.
+`···` → plug icon → gear icon → find **Decky LLM** → **Uninstall**. Or, in
+Desktop Mode:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tetractius/Decky-LLM/main/install.sh | bash -s -- --uninstall --purge
+```
 
 This removes the plugin and its captured frames. **Your API keys in
 `settings.json` are handled by Decky's own cleanup.** If you want to be certain

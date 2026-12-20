@@ -219,6 +219,37 @@ class TestCaptureAndAsk:
         assert session.turns == []
 
 
+class TestModelLevels:
+    @pytest.fixture
+    def capture_config(self, monkeypatch):
+        seen = []
+
+        def fake_build(config, timeout=90.0):
+            seen.append(config)
+            return FakeProvider()
+
+        monkeypatch.setattr(chat_mod, "build_provider", fake_build)
+        return seen
+
+    def test_typed_questions_use_the_chat_level(self, session, capture_config):
+        session.ask("Hard question")
+        assert capture_config[0]["model"] == "claude-opus-5-5"
+
+    def test_a_quick_question_brings_its_own_level(
+        self, session, capture_config, monkeypatch
+    ):
+        monkeypatch.setattr(session, "take_screenshot", lambda: {"strategy": "fake"})
+        result = session.capture_and_ask("What am I looking at?", "fast")
+        assert capture_config[0]["model"] == "claude-haiku-5-5"
+        assert result["tier"] == "fast"
+
+    def test_the_transcript_names_the_model_that_answered(self, session, use_provider):
+        use_provider(FakeProvider("Hi."))
+        session.ask("Hello?")
+        assert session.history()[1]["model"] == "fake-1"
+        assert session.history()[0]["model"] == ""
+
+
 class TestOneQuestionAtATime:
     def test_a_second_question_while_one_is_in_flight_is_refused(
         self, session, use_provider

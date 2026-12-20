@@ -28,6 +28,15 @@ ANTHROPIC_VERSION = "2023-06-01"
 ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
+def supports_fallbacks(model: str) -> bool:
+    """Whether to ask for a server-side refusal fallback on `model`.
+
+    Claude Haiku has no server-side fallback, so asking for one would only
+    cost a rejected request and a retry.
+    """
+    return "haiku" not in model.lower()
+
+
 @dataclass
 class Reply:
     text: str
@@ -89,10 +98,23 @@ class Provider:
     """Interface every adapter implements."""
 
     name = "provider"
+    #: Whether a request can go out without naming a model.
+    model_optional = False
 
     def __init__(self, config: Dict[str, Any], timeout: float = 90.0) -> None:
         self.config = config
         self.timeout = timeout
+
+    def model(self) -> str:
+        """The model for this request, already resolved from its level."""
+        model = (self.config.get("model") or "").strip()
+        if not model and not self.model_optional:
+            tier = self.config.get("tier", "")
+            level = f" for the {tier.capitalize()} level" if tier else ""
+            raise ConfigError(
+                f"No {self.name} model is set{level}. Pick one in Settings."
+            )
+        return model
 
     def build(self, system: str, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Return ``{"url", "headers", "payload"}`` for this turn."""
@@ -131,7 +153,7 @@ class AnthropicProvider(Provider):
         }
 
         payload: Dict[str, Any] = {
-            "model": self.config.get("model", "claude-opus-5-5"),
+            "model": self.model(),
             "max_tokens": int(self.config.get("max_tokens", 4096)),
             "system": system,
             "messages": [self._message(m) for m in messages],
@@ -152,7 +174,9 @@ class AnthropicProvider(Provider):
         if self.config.get("thinking"):
             payload["thinking"] = {"type": "adaptive"}
 
-        if self.config.get("server_side_fallbacks", True):
+        if self.config.get("server_side_fallbacks", True) and supports_fallbacks(
+            payload["model"]
+        ):
             # If the safety classifiers decline the request, have the API
             # re-serve it on Anthropic's recommended fallback model rather
             # than handing us back a refusal.
@@ -259,28 +283,42 @@ class AnthropicProvider(Provider):
 
 class OpenAIProvider(Provider):
     name = "OpenAI"
+    default_base_url = "https://api.openai.com"
+    key_required = True
 
     def build(self, system: str, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
-        api_key = self.config.get("api_key") or os.environ.get("OPENAI_API_KEY", "")
-        if not api_key:
+        api_key = self.config.get("api_key") or (
+            os.environ.get("OPENAI_API_KEY", "") if self.key_required else ""
+        )
+        if self.key_required and not api_key:
             raise ConfigError(
-                "No OpenAI API key set. Add one in the plugin's Settings section."
+                f"No {self.name} API key set. Add one in the plugin's Settings section."
+            )
+        base_url = self.config.get("base_url") or self.default_base_url
+        if not base_url:
+            raise ConfigError(
+                f"No {self.name} server URL set. Add one in the plugin's Settings section."
             )
 
         wire: List[Dict[str, Any]] = [{"role": "system", "content": system}]
         wire += [self._message(m) for m in messages]
 
+        payload: Dict[str, Any] = {
+            "messages": wire,
+            "max_tokens": int(self.config.get("max_tokens", 1024)),
+        }
+        model = self.model()
+        if model:
+            payload["model"] = model
+
+        headers: Dict[str, str] = {}
+        if api_key:
+            headers["authorization"] = f"Bearer {api_key}"
+
         return {
-            "url": join_url(
-                self.config.get("base_url", "https://api.openai.com"),
-                "/v1/chat/completions",
-            ),
-            "headers": {"authorization": f"Bearer {api_key}"},
-            "payload": {
-                "model": self.config.get("model", "gpt-4o"),
-                "messages": wire,
-                "max_tokens": int(self.config.get("max_tokens", 1024)),
-            },
+            "url": join_url(base_url, "/v1/chat/completions"),
+            "headers": headers,
+            "payload": payload,
         }
 
     @staticmethod
@@ -348,6 +386,24 @@ class OpenAIProvider(Provider):
 
 
 # ---------------------------------------------------------------------------
+# llama.cpp (`llama-server`, OpenAI-compatible)
+
+
+class LlamaCppProvider(OpenAIProvider):
+    """llama.cpp's `llama-server` speaks the OpenAI chat-completions API.
+
+    It needs no key (send one only if it was started with `--api-key`), and it
+    answers with whatever model it loaded, so the model name is optional. For
+    screenshots it must be started with a vision projector (`--mmproj`).
+    """
+
+    name = "llama.cpp"
+    default_base_url = ""
+    key_required = False
+    model_optional = True
+
+
+# ---------------------------------------------------------------------------
 # Ollama
 
 
@@ -374,7 +430,7 @@ class OllamaProvider(Provider):
             "url": join_url(base_url, "/api/chat"),
             "headers": headers,
             "payload": {
-                "model": self.config.get("model", "llama3.2-vision"),
+                "model": self.model(),
                 "messages": wire,
                 "stream": False,
                 "options": {"num_predict": int(self.config.get("max_tokens", 1024))},
@@ -413,6 +469,7 @@ class OllamaProvider(Provider):
 PROVIDERS = {
     "anthropic": AnthropicProvider,
     "openai": OpenAIProvider,
+    "llamacpp": LlamaCppProvider,
     "ollama": OllamaProvider,
 }
 

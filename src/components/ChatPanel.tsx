@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ButtonItem,
+  DropdownItem,
   Focusable,
   Navigation,
   PanelSection,
@@ -13,8 +14,23 @@ import { FaBolt, FaCamera, FaCommentDots, FaExpand, FaTrash } from "react-icons/
 import { ApiError, api } from "../api";
 import { askInBackground } from "../quick";
 import { CHAT_ROUTE } from "../routes";
-import { describeError, formatBytes, formatUsage, truncate } from "../lib/format";
-import type { AskResult, Screenshot, Turn } from "../types";
+import {
+  describeError,
+  describeTier,
+  formatBytes,
+  formatUsage,
+  shortModelName,
+  truncate,
+} from "../lib/format";
+import {
+  TIERS,
+  type AskResult,
+  type PluginSettings,
+  type QuickQuestion,
+  type Screenshot,
+  type Tier,
+  type Turn,
+} from "../types";
 import { Transcript } from "./Transcript";
 
 /** The quick-access-menu panel: capture, ask, read, get back to the game. */
@@ -25,8 +41,7 @@ export function ChatPanel() {
   const [busy, setBusy] = useState<null | "capture" | "ask">(null);
   const [error, setError] = useState<string | null>(null);
   const [last, setLast] = useState<AskResult | null>(null);
-  const [quickQuestions, setQuickQuestions] = useState<string[]>([]);
-  const [closeMenu, setCloseMenu] = useState(true);
+  const [settings, setSettings] = useState<PluginSettings | null>(null);
   // A question the backend is answering that this panel did not start --
   // typically a one-press question asked before the menu closed.
   const [pending, setPending] = useState<string | null>(null);
@@ -53,10 +68,8 @@ export function ChatPanel() {
     void load();
     api
       .getSettings()
-      .then((settings) => {
-        if (cancelled) return;
-        setQuickQuestions(settings.quick_questions.filter((q) => q.trim()));
-        setCloseMenu(settings.quick_close_menu);
+      .then((loaded) => {
+        if (!cancelled) setSettings(loaded);
       })
       .catch(() => {
         /* No presets is a fine failure mode too. */
@@ -68,6 +81,18 @@ export function ChatPanel() {
   }, []);
 
   const idle = busy === null && pending === null;
+
+  const quickQuestions = (settings?.quick_questions ?? []).filter((q) =>
+    q.question.trim(),
+  );
+  const closeMenu = settings?.quick_close_menu ?? true;
+  const models = settings ? settings[settings.provider].models : null;
+  const modelFor = (tier: Tier) => (models ? models[tier] : "");
+
+  const onChatTier = (tier: Tier) =>
+    run("ask", async () => {
+      setSettings(await api.updateSettings({ chat_tier: tier }));
+    });
 
   const run = async (kind: "capture" | "ask", work: () => Promise<void>) => {
     setBusy(kind);
@@ -91,15 +116,15 @@ export function ChatPanel() {
       setFreshCapture(history.length > 0);
     });
 
-  const onQuick = (preset: string) => {
+  const onQuick = (preset: QuickQuestion) => {
     if (closeMenu) {
       // The menu closes and this panel unmounts; the answer comes back as a
       // toast. See src/quick.ts.
-      void askInBackground(preset);
+      void askInBackground(preset.question, preset.tier);
       return;
     }
     void run("ask", async () => {
-      const result = await api.captureAndAsk(preset);
+      const result = await api.captureAndAsk(preset.question, preset.tier);
       if (result.screenshot) setScreenshot(result.screenshot);
       setFreshCapture(false);
       setLast(result);
@@ -140,14 +165,19 @@ export function ChatPanel() {
       {quickQuestions.length > 0 && (
         <PanelSection title="Quick questions">
           {quickQuestions.map((preset, index) => (
-            <PanelSectionRow key={`${index}-${preset}`}>
+            <PanelSectionRow key={`${index}-${preset.question}`}>
               <ButtonItem
                 layout="below"
                 disabled={!idle}
                 onClick={() => onQuick(preset)}
               >
-                <FaBolt style={{ marginRight: 8 }} />
-                {preset}
+                <div style={{ display: "flex", alignItems: "center", width: "100%" }}>
+                  <FaBolt style={{ marginRight: 8, flexShrink: 0 }} />
+                  <span style={{ flex: 1, textAlign: "left" }}>{preset.question}</span>
+                  <span style={{ fontSize: 11, opacity: 0.6, marginLeft: 8 }}>
+                    {shortModelName(modelFor(preset.tier))}
+                  </span>
+                </div>
               </ButtonItem>
             </PanelSectionRow>
           ))}
@@ -219,6 +249,21 @@ export function ChatPanel() {
           />
         </PanelSectionRow>
 
+        {settings && (
+          <PanelSectionRow>
+            <DropdownItem
+              label="Model"
+              rgOptions={TIERS.map((tier) => ({
+                data: tier,
+                label: describeTier(tier, modelFor(tier)),
+              }))}
+              selectedOption={settings.chat_tier}
+              disabled={!idle}
+              onChange={(option) => onChatTier(option.data as Tier)}
+            />
+          </PanelSectionRow>
+        )}
+
         <PanelSectionRow>
           <ButtonItem
             layout="below"
@@ -265,7 +310,7 @@ export function ChatPanel() {
           {last && (
             <PanelSectionRow>
               <div style={{ fontSize: 11, opacity: 0.6 }}>
-                {truncate(last.model || last.provider, 34)}
+                {truncate(shortModelName(last.model) || last.provider, 34)}
                 {formatUsage(last.usage) ? ` · ${formatUsage(last.usage)}` : ""}
               </div>
             </PanelSectionRow>

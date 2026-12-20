@@ -4,7 +4,17 @@
  * change it here too -- there is no codegen keeping them in sync.
  */
 
-export type ProviderName = "anthropic" | "openai" | "ollama";
+export type ProviderName = "anthropic" | "openai" | "llamacpp" | "ollama";
+
+/** Model levels. Each provider maps every level to one of its models. */
+export type Tier = "fast" | "balanced" | "best";
+export const TIERS: Tier[] = ["fast", "balanced", "best"];
+export type TierModels = Record<Tier, string>;
+
+export interface QuickQuestion {
+  question: string;
+  tier: Tier;
+}
 
 export type CaptureStrategy =
   | "auto"
@@ -30,26 +40,23 @@ export interface BackendError {
 export interface AnthropicSettings {
   api_key: string;
   base_url: string;
-  model: string;
+  models: TierModels;
   max_tokens: number;
   thinking: boolean;
   effort: "low" | "medium" | "high" | "xhigh" | "max";
   server_side_fallbacks: boolean;
 }
 
+/** OpenAI, llama.cpp and Ollama all share this shape. */
 export interface OpenAISettings {
   api_key: string;
   base_url: string;
-  model: string;
+  models: TierModels;
   max_tokens: number;
 }
 
-export interface OllamaSettings {
-  api_key: string;
-  base_url: string;
-  model: string;
-  max_tokens: number;
-}
+export type LlamaCppSettings = OpenAISettings;
+export type OllamaSettings = OpenAISettings;
 
 export interface CaptureSettings {
   strategy: CaptureStrategy;
@@ -63,15 +70,18 @@ export interface CaptureSettings {
 export interface PluginSettings {
   provider: ProviderName;
   system_prompt: string;
+  /** The level typed questions and follow-ups use. */
+  chat_tier: Tier;
   history_limit: number;
   resend_image_each_turn: boolean;
   request_timeout: number;
-  /** One-press buttons: each captures the frame and asks this question. */
-  quick_questions: string[];
+  /** One-press buttons: each captures the frame and asks on its own level. */
+  quick_questions: QuickQuestion[];
   /** Close the quick-access menu before a one-press capture. */
   quick_close_menu: boolean;
   anthropic: AnthropicSettings;
   openai: OpenAISettings;
+  llamacpp: LlamaCppSettings;
   ollama: OllamaSettings;
   capture: CaptureSettings;
   /** Which providers currently hold credentials. Read-only, backend-computed. */
@@ -90,6 +100,8 @@ export interface Turn {
   text: string;
   hasImage: boolean;
   createdAt: number;
+  /** The model that wrote an assistant turn; empty for the user's turns. */
+  model: string;
 }
 
 export interface Screenshot {
@@ -112,6 +124,7 @@ export interface Usage {
 export interface AskResult {
   reply: string;
   model: string;
+  tier: Tier;
   provider: string;
   stopReason: string;
   usage: Usage;

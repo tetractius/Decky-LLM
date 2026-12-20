@@ -32,7 +32,8 @@ request monkeypatches the transport.
 | `test_settings.py` | Default merging across upgrades, corrupt-file recovery, file permissions, secret masking and the masked round-trip, validation rules |
 | `test_providers.py` | Request shape per provider, response parsing, refusal handling, HTTP status → message mapping, the two retry quirks |
 | `test_capture.py` | Strategy ordering and fallback, pinned-strategy behaviour, session-environment discovery, graceful degradation with no converter |
-| `test_chat.py` | Turn bookkeeping, image attachment rules, history windowing, and that base64 never reaches the frontend view |
+| `test_chat.py` | Turn bookkeeping, image attachment rules (including recaptures mid-conversation), history windowing, model levels, one question at a time, and that base64 never reaches the frontend view |
+| `test_install.py` | Runs `install.sh` for real against a fake Decky home: download and pinned versions, local ZIPs, refusing a ZIP that is not the plugin, provider setup (file mode `0600`, existing settings kept, the key never on a command line), uninstall and `--purge` |
 
 Some of these are guarding specific, non-obvious decisions rather than
 mechanics:

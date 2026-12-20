@@ -5,13 +5,41 @@
  * See docs/TESTING.md for why the components themselves are not unit-tested.
  */
 
-import type { ProviderName, Usage } from "../types";
+import type { ProviderName, Tier, Usage } from "../types";
 
 const PROVIDER_LABELS: Record<ProviderName, string> = {
   anthropic: "Claude (Anthropic)",
   openai: "OpenAI",
+  llamacpp: "llama.cpp (self-hosted)",
   ollama: "Ollama (self-hosted)",
 };
+
+const TIER_LABELS: Record<Tier, string> = {
+  fast: "Fast",
+  balanced: "Balanced",
+  best: "Best",
+};
+
+export function tierLabel(tier: string): string {
+  return TIER_LABELS[tier as Tier] ?? tier;
+}
+
+/** Claude IDs read better as names: `claude-haiku-5-5` -> `Haiku 5.5`.
+ *  Anything else is returned as-is; an empty name means the server picks. */
+export function shortModelName(model: string): string {
+  const trimmed = model.trim();
+  if (!trimmed) return "server default";
+  const claude = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(trimmed);
+  if (!claude) return trimmed;
+  const [, family, major, minor] = claude;
+  const name = family.charAt(0).toUpperCase() + family.slice(1);
+  return minor ? `${name} ${major}.${minor}` : `${name} ${major}`;
+}
+
+/** `Fast · Haiku 5.5`, for dropdowns and button captions. */
+export function describeTier(tier: string, model: string): string {
+  return `${tierLabel(tier)} · ${shortModelName(model)}`;
+}
 
 export function providerLabel(name: string): string {
   return PROVIDER_LABELS[name as ProviderName] ?? name;

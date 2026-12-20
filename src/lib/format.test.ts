@@ -5,7 +5,9 @@ import {
   formatBytes,
   formatUsage,
   looksMasked,
+  describeTier,
   providerLabel,
+  shortModelName,
   toastPreview,
   toPositiveInt,
   truncate,
@@ -117,6 +119,7 @@ describe("toPositiveInt", () => {
 describe("providerLabel", () => {
   it("names the providers we know", () => {
     expect(providerLabel("anthropic")).toBe("Claude (Anthropic)");
+    expect(providerLabel("llamacpp")).toBe("llama.cpp (self-hosted)");
     expect(providerLabel("ollama")).toBe("Ollama (self-hosted)");
   });
 
@@ -140,5 +143,28 @@ describe("toastPreview", () => {
 
   it("says so when the reply is empty", () => {
     expect(toastPreview("   ")).toBe("(empty reply)");
+  });
+});
+
+describe("shortModelName", () => {
+  it("turns Claude IDs into names", () => {
+    expect(shortModelName("claude-haiku-5-5")).toBe("Haiku 5.5");
+    expect(shortModelName("claude-opus-5")).toBe("Opus 5");
+  });
+
+  it("leaves other models alone", () => {
+    expect(shortModelName("gpt-5-mini")).toBe("gpt-5-mini");
+    expect(shortModelName("llama3.2-vision")).toBe("llama3.2-vision");
+  });
+
+  it("says the server picks when no model is set", () => {
+    expect(shortModelName("  ")).toBe("server default");
+  });
+});
+
+describe("describeTier", () => {
+  it("pairs the level with the model", () => {
+    expect(describeTier("fast", "claude-haiku-5-5")).toBe("Fast · Haiku 5.5");
+    expect(describeTier("best", "")).toBe("Best · server default");
   });
 });

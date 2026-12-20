@@ -37,6 +37,8 @@ class Turn:
     text: str
     image: Optional[Dict[str, str]] = None
     created_at: float = field(default_factory=time.time)
+    #: The model that wrote an assistant turn, so the transcript can say so.
+    model: str = ""
 
     def public(self) -> Dict[str, Any]:
         """The frontend-safe view: no base64, just a flag."""
@@ -45,6 +47,7 @@ class Turn:
             "text": self.text,
             "hasImage": self.image is not None,
             "createdAt": self.created_at,
+            "model": self.model,
         }
 
 
@@ -159,7 +162,9 @@ class ChatSession:
 
     # -- asking ---------------------------------------------------------
 
-    def capture_and_ask(self, question: str) -> Dict[str, Any]:
+    def capture_and_ask(
+        self, question: str, tier: Optional[str] = None
+    ) -> Dict[str, Any]:
         """One-press flow: grab the current frame, then ask about it.
 
         The question is checked first so an empty preset does not cost a
@@ -169,12 +174,16 @@ class ChatSession:
         if not (question or "").strip():
             raise ConfigError("Type a question first.")
         screenshot = self.take_screenshot()
-        result = self.ask(question)
+        result = self.ask(question, tier)
         result["screenshot"] = screenshot
         return result
 
-    def ask(self, question: str) -> Dict[str, Any]:
-        """Send `question` (plus the screenshot, when appropriate) and reply."""
+    def ask(self, question: str, tier: Optional[str] = None) -> Dict[str, Any]:
+        """Send `question` (plus the screenshot, when appropriate) and reply.
+
+        `tier` picks the model level; None means the typed-question level
+        (`chat_tier`).
+        """
         question = (question or "").strip()
         if not question:
             raise ConfigError("Type a question first.")
@@ -185,20 +194,20 @@ class ChatSession:
             )
         try:
             self.pending = question
-            return self._ask_locked(question)
+            return self._ask_locked(question, tier)
         finally:
             self.pending = None
             self._ask_lock.release()
 
-    def _ask_locked(self, question: str) -> Dict[str, Any]:
+    def _ask_locked(self, question: str, tier: Optional[str]) -> Dict[str, Any]:
         data = self.settings.data
 
         # Build the provider before touching the transcript: a missing API key
         # raises here, and leaving a stray user turn behind for that would show
         # the question in the history with no answer under it.
+        config = self.settings.provider_config(tier=tier)
         provider = build_provider(
-            self.settings.provider_config(),
-            timeout=float(data.get("request_timeout", 90)),
+            config, timeout=float(data.get("request_timeout", 90))
         )
 
         attach_image: Optional[Dict[str, str]] = None
@@ -220,10 +229,13 @@ class ChatSession:
 
         if attach_image is not None:
             self._image_sent = True
-        self.turns.append(Turn(role="assistant", text=reply.text))
+        self.turns.append(
+            Turn(role="assistant", text=reply.text, model=reply.model or config["model"])
+        )
         return {
             "reply": reply.text,
-            "model": reply.model,
+            "model": reply.model or config["model"],
+            "tier": config["tier"],
             "provider": reply.provider,
             "stopReason": reply.stop_reason,
             "usage": reply.usage,

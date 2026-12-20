@@ -125,6 +125,21 @@ one and hoping.
 logic is testable without any of them actually running — see
 `tests/test_capture.py::TestStrategySelection`.
 
+### Model levels
+
+Providers never read a model name from settings themselves.
+`Settings.provider_config(tier=...)` picks the active provider's section and
+resolves `models[tier]` into a single `model` key, defaulting the tier to
+`chat_tier`. `ChatSession.ask(question, tier)` passes the level through; quick
+questions carry their own, typed questions pass none. Adapters then only ever
+see `config["model"]` — `Provider.model()` turns an empty one into a readable
+"no model set for the Fast level" error, except for llama.cpp, where an empty
+model is valid and simply omitted.
+
+The transcript records which model wrote each answer (`Turn.model`), and only
+answer *text* is resent, so one conversation can move between levels — or
+providers — freely.
+
 ### Anthropic request specifics
 
 Two details in `providers.py` are not obvious and will bite anyone editing it:

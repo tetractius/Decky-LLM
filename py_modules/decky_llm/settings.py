@@ -28,21 +28,29 @@ DEFAULT_SYSTEM_PROMPT = (
     "Do not include internal or system XML tags in your response."
 )
 
+#: Model levels. Every provider maps each level to one of its models, so a
+#: quick question can say "fast" and mean Haiku on Claude, a small model on
+#: OpenAI, or whatever is loaded on a self-hosted server.
+TIERS = ("fast", "balanced", "best")
+
 DEFAULT_QUICK_QUESTIONS = (
-    "What am I looking at?",
-    "What should I do next?",
-    "How do I beat this?",
-    "Translate the text on screen.",
+    {"question": "What am I looking at?", "tier": "fast"},
+    {"question": "What should I do next?", "tier": "fast"},
+    {"question": "How do I beat this?", "tier": "fast"},
+    {"question": "Translate the text on screen.", "tier": "fast"},
 )
 
 #: Most one-press buttons the panel will show, and the longest label allowed.
-MAX_QUICK_QUESTIONS = 6
+MAX_QUICK_QUESTIONS = 8
 MAX_QUICK_QUESTION_LENGTH = 200
 
 #: Every setting the plugin understands, with its default value.
 DEFAULTS: Dict[str, Any] = {
     "provider": "anthropic",
     "system_prompt": DEFAULT_SYSTEM_PROMPT,
+    # Which model level typed questions and follow-ups use. Quick questions
+    # carry their own level.
+    "chat_tier": "best",
     # How many prior messages (user + assistant) to resend with each turn.
     "history_limit": 12,
     # Re-send the screenshot on every follow-up turn, not just the first.
@@ -51,41 +59,62 @@ DEFAULTS: Dict[str, Any] = {
     "resend_image_each_turn": False,
     "request_timeout": 90,
     # One-press buttons in the quick-access panel. Each captures the current
-    # frame and asks this question, so the common case needs no typing.
-    "quick_questions": list(DEFAULT_QUICK_QUESTIONS),
+    # frame and asks its question on its own model level.
+    "quick_questions": [dict(q) for q in DEFAULT_QUICK_QUESTIONS],
     # Close the quick-access menu before a one-press capture, so the frame is
     # the game rather than the menu, and the answer arrives as a toast.
     "quick_close_menu": True,
     "anthropic": {
         "api_key": "",
         "base_url": "https://api.anthropic.com",
-        "model": "claude-opus-5-5",
-        # Caps thinking + reply together. Claude Opus 5.5 always thinks, so
-        # this needs headroom beyond the short reply itself.
+        "models": {
+            "fast": "claude-haiku-5-5",
+            "balanced": "claude-sonnet-5-5",
+            "best": "claude-opus-5-5",
+        },
+        # Caps thinking + reply together. Current Claude models think by
+        # default, so this needs headroom beyond the short reply itself.
         "max_tokens": 4096,
-        # Send `thinking: {"type": "adaptive"}` explicitly. Claude Opus 5.5
-        # always thinks whatever this says -- effort is the control there.
-        # This only changes behaviour on older models (Opus 4.8 / 4.7) that
-        # do not think unless asked.
+        # Send `thinking: {"type": "adaptive"}` explicitly. Current models
+        # think whatever this says -- effort is the control there. This only
+        # changes older models (Opus 4.8 / 4.7) that do not think unless asked.
         "thinking": False,
         # low | medium | high | xhigh | max. `low` keeps thinking short so a
         # handheld user gets a fast answer; raise it for harder questions.
         "effort": "low",
         # Ask the API to re-serve a policy-declined request on a fallback
-        # model instead of returning the refusal.
+        # model instead of returning the refusal. Not sent for Haiku, which
+        # has no server-side fallback.
         "server_side_fallbacks": True,
     },
     "openai": {
         "api_key": "",
         "base_url": "https://api.openai.com",
-        "model": "gpt-4o",
-        "max_tokens": 1024,
+        "models": {
+            "fast": "gpt-5-mini",
+            "balanced": "gpt-5-mini",
+            "best": "gpt-5-mini",
+        },
+        "max_tokens": 4096,
+    },
+    # llama.cpp's `llama-server` speaks the OpenAI chat-completions API.
+    "llamacpp": {
+        "api_key": "",
+        "base_url": "http://localhost:8080",
+        # llama-server answers with whatever model it loaded; leave these
+        # empty unless it runs several (router mode).
+        "models": {"fast": "", "balanced": "", "best": ""},
+        "max_tokens": 2048,
     },
     "ollama": {
         "api_key": "",
         "base_url": "http://localhost:11434",
-        "model": "llama3.2-vision",
-        "max_tokens": 1024,
+        "models": {
+            "fast": "llama3.2-vision",
+            "balanced": "llama3.2-vision",
+            "best": "llama3.2-vision",
+        },
+        "max_tokens": 2048,
     },
     "capture": {
         # auto | gamescopectl | gamescope-atom | grim | spectacle | import
@@ -103,7 +132,9 @@ DEFAULTS: Dict[str, Any] = {
     },
 }
 
-PROVIDERS = ("anthropic", "openai", "ollama")
+PROVIDERS = ("anthropic", "openai", "llamacpp", "ollama")
+#: Providers that work without an API key.
+KEYLESS_PROVIDERS = ("llamacpp", "ollama")
 CAPTURE_STRATEGIES = (
     "auto",
     "gamescopectl",
@@ -114,6 +145,32 @@ CAPTURE_STRATEGIES = (
 )
 ANTHROPIC_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 SECRET_KEYS = ("api_key",)
+
+
+def normalize(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Upgrade older shapes in place so `validate` sees the current one.
+
+    Runs on what was read from disk (or sent by the frontend) *before* it is
+    merged onto the defaults, so "the file has no `models`" is still visible.
+
+    - A quick question stored as a bare string becomes ``{question, tier}``
+      on the fast level.
+    - A provider with a single ``model`` and no ``models`` uses that model on
+      every level.
+    """
+    questions = data.get("quick_questions")
+    if isinstance(questions, list):
+        data["quick_questions"] = [
+            {"question": q, "tier": "fast"} if isinstance(q, str) else q
+            for q in questions
+        ]
+    for name in PROVIDERS:
+        config = data.get(name)
+        if isinstance(config, dict) and "model" in config:
+            legacy = config.pop("model")
+            if isinstance(legacy, str) and legacy and "models" not in config:
+                config["models"] = {tier: legacy for tier in TIERS}
+    return data
 
 
 def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
@@ -180,19 +237,34 @@ def validate(data: Dict[str, Any]) -> None:
             f"Pick one of: {', '.join(ANTHROPIC_EFFORTS)}."
         )
 
+    if data.get("chat_tier") not in TIERS:
+        raise ConfigError(
+            f"Unknown model level {data.get('chat_tier')!r}. "
+            f"Pick one of: {', '.join(TIERS)}."
+        )
+
     questions = data.get("quick_questions")
-    if not isinstance(questions, list) or not all(
-        isinstance(q, str) for q in questions
-    ):
-        raise ConfigError("quick_questions must be a list of questions.")
+    if not isinstance(questions, list):
+        raise ConfigError("quick_questions must be a list.")
     if len(questions) > MAX_QUICK_QUESTIONS:
         raise ConfigError(
             f"At most {MAX_QUICK_QUESTIONS} quick questions fit in the panel."
         )
-    if any(len(q) > MAX_QUICK_QUESTION_LENGTH for q in questions):
-        raise ConfigError(
-            f"Keep each quick question under {MAX_QUICK_QUESTION_LENGTH} characters."
-        )
+    for entry in questions:
+        if not (
+            isinstance(entry, dict)
+            and isinstance(entry.get("question"), str)
+            and entry.get("tier") in TIERS
+        ):
+            raise ConfigError(
+                "Each quick question needs some text and a model level "
+                f"({', '.join(TIERS)})."
+            )
+        if len(entry["question"]) > MAX_QUICK_QUESTION_LENGTH:
+            raise ConfigError(
+                f"Keep each quick question under {MAX_QUICK_QUESTION_LENGTH} "
+                "characters."
+            )
 
     for key in ("history_limit", "request_timeout"):
         value = data.get(key)
@@ -200,9 +272,18 @@ def validate(data: Dict[str, Any]) -> None:
             raise ConfigError(f"{key} must be a positive whole number.")
 
     for name in PROVIDERS:
-        max_tokens = data.get(name, {}).get("max_tokens")
+        config = data.get(name, {})
+        max_tokens = config.get("max_tokens")
         if not isinstance(max_tokens, int) or max_tokens <= 0:
             raise ConfigError(f"{name}.max_tokens must be a positive whole number.")
+        models = config.get("models")
+        if not isinstance(models, dict) or not all(
+            isinstance(models.get(tier), str) for tier in TIERS
+        ):
+            raise ConfigError(
+                f"{name}.models needs a model name for each level "
+                f"({', '.join(TIERS)})."
+            )
 
 
 class Settings:
@@ -236,7 +317,7 @@ class Settings:
 
         if not isinstance(stored, dict):
             stored = {}
-        self._data = _deep_merge(DEFAULTS, stored)
+        self._data = _deep_merge(DEFAULTS, normalize(stored))
         return self._data
 
     def save(self) -> None:
@@ -274,14 +355,16 @@ class Settings:
         configured/not-configured badge without ever seeing the key itself.
         """
         redacted = _redact(copy.deepcopy(self._data))
+        # Self-hosted servers are normally keyless, so for them "configured"
+        # means "has a server URL".
         redacted["_configured"] = {
-            name: bool(self._data.get(name, {}).get("api_key"))
+            name: bool(
+                self._data.get(name, {}).get(
+                    "base_url" if name in KEYLESS_PROVIDERS else "api_key"
+                )
+            )
             for name in PROVIDERS
         }
-        # Ollama is normally keyless, so "configured" means "has a base URL".
-        redacted["_configured"]["ollama"] = bool(
-            self._data.get("ollama", {}).get("base_url")
-        )
         return redacted
 
     def update(self, patch: Dict[str, Any]) -> Dict[str, Any]:
@@ -291,7 +374,7 @@ class Settings:
         alone -- that is what lets the frontend round-trip the masked value it
         was given without wiping the stored key.
         """
-        patch = _strip_unchanged_secrets(patch, self._data)
+        patch = _strip_unchanged_secrets(normalize(copy.deepcopy(patch)), self._data)
         candidate = _deep_merge(self._data, patch)
         validate(candidate)
         self._data = candidate
@@ -304,12 +387,25 @@ class Settings:
         self.save()
         return self.public()
 
-    def provider_config(self, provider: str | None = None) -> Dict[str, Any]:
+    def provider_config(
+        self, provider: str | None = None, tier: str | None = None
+    ) -> Dict[str, Any]:
+        """The active provider's settings, with `model` resolved for `tier`.
+
+        `tier` defaults to `chat_tier`, the level typed questions use.
+        """
         name = provider or self._data.get("provider", "anthropic")
         if name not in PROVIDERS:
             raise ConfigError(f"Unknown provider {name!r}.")
-        config = dict(self._data.get(name, {}))
+        tier = tier or self._data.get("chat_tier", "best")
+        if tier not in TIERS:
+            raise ConfigError(
+                f"Unknown model level {tier!r}. Pick one of: {', '.join(TIERS)}."
+            )
+        config = copy.deepcopy(self._data.get(name, {}))
         config["provider"] = name
+        config["tier"] = tier
+        config["model"] = (config.get("models") or {}).get(tier, "").strip()
         return config
 
 

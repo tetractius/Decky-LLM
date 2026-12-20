@@ -15,6 +15,7 @@ import type {
   PluginSettings,
   Screenshot,
   SettingsPatch,
+  Tier,
   Turn,
 } from "./types";
 
@@ -57,14 +58,17 @@ const _takeScreenshot = callable<[], Envelope<Screenshot>>("take_screenshot");
 const _captureDiagnostics = callable<[], Envelope<CaptureDiagnostics>>(
   "capture_diagnostics",
 );
-const _ask = callable<[question: string], Envelope<AskResult>>("ask");
-const _captureAndAsk = callable<[question: string], Envelope<AskResult>>(
-  "capture_and_ask",
+const _ask = callable<[question: string, tier: Tier | null], Envelope<AskResult>>(
+  "ask",
 );
+const _captureAndAsk = callable<
+  [question: string, tier: Tier | null],
+  Envelope<AskResult>
+>("capture_and_ask");
 const _getHistory = callable<[], Envelope<HistoryState>>("get_history");
 const _resetChat = callable<[], Envelope<{ history: Turn[] }>>("reset_chat");
 const _testProvider = callable<
-  [],
+  [tier: Tier | null],
   Envelope<{ provider: string; model: string; reply: string }>
 >("test_provider");
 const _listOllamaModels = callable<[], Envelope<{ models: string[] }>>(
@@ -79,10 +83,12 @@ export const api = {
   resetSettings: () => unwrap(_resetSettings()),
   takeScreenshot: () => unwrap(_takeScreenshot()),
   captureDiagnostics: () => unwrap(_captureDiagnostics()),
-  ask: (question: string) => unwrap(_ask(question)),
-  captureAndAsk: (question: string) => unwrap(_captureAndAsk(question)),
+  /** `tier` omitted means the typed-question level from settings. */
+  ask: (question: string, tier?: Tier) => unwrap(_ask(question, tier ?? null)),
+  captureAndAsk: (question: string, tier?: Tier) =>
+    unwrap(_captureAndAsk(question, tier ?? null)),
   getHistory: () => unwrap(_getHistory()),
   resetChat: () => unwrap(_resetChat()),
-  testProvider: () => unwrap(_testProvider()),
+  testProvider: (tier?: Tier) => unwrap(_testProvider(tier ?? null)),
   listOllamaModels: () => unwrap(_listOllamaModels()),
 };

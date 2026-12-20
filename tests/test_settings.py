@@ -30,17 +30,23 @@ class TestLoad:
         settings = Settings(settings_dir)
         data = settings.load()
         assert data["provider"] == DEFAULTS["provider"]
-        assert data["anthropic"]["model"] == "claude-opus-5-5"
+        assert data["anthropic"]["models"] == {
+            "fast": "claude-haiku-5-5",
+            "balanced": "claude-sonnet-5-5",
+            "best": "claude-opus-5-5",
+        }
+        assert data["chat_tier"] == "best"
+        assert all(q["tier"] == "fast" for q in data["quick_questions"])
 
     def test_stored_values_win_but_new_keys_are_filled_in(self, settings_dir):
         # Simulates upgrading the plugin: an old file that predates a setting.
         path = os.path.join(settings_dir, "settings.json")
         with open(path, "w", encoding="utf-8") as handle:
-            json.dump({"provider": "ollama", "anthropic": {"model": "old-model"}}, handle)
+            json.dump({"provider": "ollama", "anthropic": {"max_tokens": 777}}, handle)
 
         data = Settings(settings_dir).load()
         assert data["provider"] == "ollama"
-        assert data["anthropic"]["model"] == "old-model"
+        assert data["anthropic"]["max_tokens"] == 777
         # Not present in the stored file -- must come from defaults.
         assert data["anthropic"]["effort"] == DEFAULTS["anthropic"]["effort"]
 
@@ -86,7 +92,7 @@ class TestUpdate:
         masked = settings.public()["anthropic"]["api_key"]
 
         # This is what the UI does when the user edits an unrelated field.
-        settings.update({"anthropic": {"api_key": masked, "model": "claude-opus-5-5"}})
+        settings.update({"anthropic": {"api_key": masked, "effort": "medium"}})
 
         assert settings.data["anthropic"]["api_key"] == "sk-ant-REALKEY99"
 
@@ -188,8 +194,10 @@ class TestValidate:
         [
             "What is this?",
             [1, 2],
-            ["q"] * 7,
-            ["x" * 201],
+            [{"question": "q", "tier": "fast"}] * 9,
+            [{"question": "x" * 201, "tier": "fast"}],
+            [{"question": "q", "tier": "turbo"}],
+            [{"tier": "fast"}],
         ],
     )
     def test_rejects_bad_quick_questions(self, bad):
@@ -203,3 +211,60 @@ class TestValidate:
     def test_rejects_nonsense_history_limit(self, bad):
         with pytest.raises(ConfigError):
             validate(dict(DEFAULTS, history_limit=bad))
+
+
+class TestModelLevels:
+    def test_each_level_resolves_to_its_model(self, settings):
+        for tier, model in [
+            ("fast", "claude-haiku-5-5"),
+            ("balanced", "claude-sonnet-5-5"),
+            ("best", "claude-opus-5-5"),
+        ]:
+            config = settings.provider_config(tier=tier)
+            assert config["model"] == model
+            assert config["tier"] == tier
+
+    def test_no_level_means_the_typed_question_level(self, settings):
+        settings.update({"chat_tier": "balanced"})
+        assert settings.provider_config()["model"] == "claude-sonnet-5-5"
+
+    def test_levels_follow_the_active_provider(self, settings):
+        settings.update(
+            {"provider": "ollama", "ollama": {"models": {"fast": "moondream"}}}
+        )
+        assert settings.provider_config(tier="fast")["model"] == "moondream"
+        assert settings.provider_config(tier="best")["model"] == "llama3.2-vision"
+
+    def test_unknown_level_is_rejected(self, settings):
+        with pytest.raises(ConfigError, match="model level"):
+            settings.provider_config(tier="turbo")
+        with pytest.raises(ConfigError, match="model level"):
+            settings.update({"chat_tier": "turbo"})
+
+    def test_llamacpp_is_a_provider_and_keyless(self, settings):
+        public = settings.update({"provider": "llamacpp"})
+        assert public["provider"] == "llamacpp"
+        assert public["_configured"]["llamacpp"] is True  # has a default URL
+
+
+class TestOlderShapes:
+    """Files written before model levels existed still load."""
+
+    def test_string_quick_questions_become_fast_level_entries(self, settings_dir):
+        path = os.path.join(settings_dir, "settings.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"quick_questions": ["What is this?"]}, handle)
+        data = Settings(settings_dir).load()
+        assert data["quick_questions"] == [{"question": "What is this?", "tier": "fast"}]
+
+    def test_a_single_model_is_used_on_every_level(self, settings_dir):
+        path = os.path.join(settings_dir, "settings.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"openai": {"model": "gpt-4o"}}, handle)
+        data = Settings(settings_dir).load()
+        assert data["openai"]["models"] == {
+            "fast": "gpt-4o",
+            "balanced": "gpt-4o",
+            "best": "gpt-4o",
+        }
+        assert "model" not in data["openai"]
