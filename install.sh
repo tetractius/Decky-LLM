@@ -16,7 +16,7 @@
 #                      and API keys)
 #
 # Non-interactive setup, e.g. for scripting:
-#   DECKY_LLM_PROVIDER=anthropic|openai|llamacpp|ollama
+#   DECKY_LLM_PROVIDER=anthropic|openai|llamacpp|ollama|local
 #   DECKY_LLM_API_KEY=...  DECKY_LLM_URL=...  DECKY_LLM_MODEL=...
 
 set -euo pipefail
@@ -191,13 +191,16 @@ if [ "$do_setup" -eq 1 ] && [ -z "$provider" ] && [ "$tty_ok" -eq 1 ]; then
   echo "  2) OpenAI              - API key from https://platform.openai.com"
   echo "  3) llama.cpp server    - llama-server on your network"
   echo "  4) Ollama server       - Ollama on your network"
-  echo "  5) Skip - I'll set it up in the plugin's Settings"
-  ask choice "Choose 1-5 [1]: "
+  echo "  5) This handheld       - a small vision model running on the device"
+  echo "                           itself; free, no account (needs podman)"
+  echo "  6) Skip - I'll set it up in the plugin's Settings"
+  ask choice "Choose 1-6 [1]: "
   case "${choice:-1}" in
     1) provider="anthropic" ;;
     2) provider="openai" ;;
     3) provider="llamacpp" ;;
     4) provider="ollama" ;;
+    5) provider="local" ;;
     *) provider="" ;;
   esac
 
@@ -232,6 +235,13 @@ check_connection() {
     ollama)
       [ -n "$base_url" ] || return 0
       code="$($CURL -s -o /dev/null -w '%{http_code}' --max-time 5 "${base_url%/}/api/tags" || true)" ;;
+    local)
+      if command -v "${PODMAN:-podman}" >/dev/null; then
+        ok "podman found. In the plugin: Settings -> Start, to download the model (a few GB, once)"
+      else
+        warn "podman was not found, so the on-device model cannot run here. Pick another provider in the plugin's Settings."
+      fi
+      return 0 ;;
   esac
   case "$code" in
     200) ok "Connection works" ;;

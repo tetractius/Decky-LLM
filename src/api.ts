@@ -12,6 +12,7 @@ import type {
   CaptureDiagnostics,
   Envelope,
   HistoryState,
+  LocalStatus,
   PluginSettings,
   Screenshot,
   SettingsPatch,
@@ -71,6 +72,9 @@ const _testProvider = callable<
   [tier: Tier | null],
   Envelope<{ provider: string; model: string; reply: string }>
 >("test_provider");
+const _localStatus = callable<[], Envelope<LocalStatus>>("local_status");
+const _localStart = callable<[], Envelope<LocalStatus>>("local_start");
+const _localStop = callable<[], Envelope<LocalStatus>>("local_stop");
 const _listOllamaModels = callable<[], Envelope<{ models: string[] }>>(
   "list_ollama_models",
 );
@@ -91,4 +95,7 @@ export const api = {
   resetChat: () => unwrap(_resetChat()),
   testProvider: (tier?: Tier) => unwrap(_testProvider(tier ?? null)),
   listOllamaModels: () => unwrap(_listOllamaModels()),
+  localStatus: () => unwrap(_localStatus()),
+  localStart: () => unwrap(_localStart()),
+  localStop: () => unwrap(_localStop()),
 };

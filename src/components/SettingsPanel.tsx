@@ -11,12 +11,24 @@ import {
   TextField,
   ToggleField,
 } from "@decky/ui";
-import { FaFlask, FaPlus, FaSave, FaSync, FaTimes, FaUndo } from "react-icons/fa";
+import {
+  FaFlask,
+  FaPlay,
+  FaPlus,
+  FaSave,
+  FaStop,
+  FaSync,
+  FaTimes,
+  FaUndo,
+} from "react-icons/fa";
 
 import { ApiError, api } from "../api";
 import {
+  activeModels,
   describeError,
+  describeLocalStatus,
   describeTier,
+  localIsBusy,
   looksMasked,
   providerLabel,
   shortModelName,
@@ -27,6 +39,8 @@ import {
   TIERS,
   type CaptureDiagnostics,
   type CaptureStrategy,
+  type LocalSettings,
+  type LocalStatus,
   type OpenAISettings,
   type PluginSettings,
   type ProviderName,
@@ -171,6 +185,7 @@ export function SettingsPanel() {
       anthropic: { ...draft.anthropic, ...(patch.anthropic ?? {}) },
       openai: { ...draft.openai, ...(patch.openai ?? {}) },
       llamacpp: { ...draft.llamacpp, ...(patch.llamacpp ?? {}) },
+      local: { ...draft.local, ...(patch.local ?? {}) },
       ollama: { ...draft.ollama, ...(patch.ollama ?? {}) },
       capture: { ...draft.capture, ...(patch.capture ?? {}) },
     } as PluginSettings);
@@ -192,6 +207,7 @@ export function SettingsPanel() {
       anthropic: withoutMask(draft.anthropic),
       openai: withoutMask(draft.openai),
       llamacpp: withoutMask(draft.llamacpp),
+      local: draft.local,
       ollama: withoutMask(draft.ollama),
       capture: draft.capture,
     });
@@ -203,7 +219,7 @@ export function SettingsPanel() {
     try {
       // One request per distinct model, so a typo in any level shows up here
       // rather than on the first quick question.
-      const models = draft[draft.provider].models;
+      const models = activeModels(draft);
       const seen = new Set<string>();
       const lines: string[] = [];
       for (const tier of TIERS) {
@@ -356,6 +372,14 @@ export function SettingsPanel() {
           />
         )}
 
+        {provider === "local" && (
+          <LocalModelFields
+            local={draft.local}
+            onPick={(model) => apply({ local: { model } })}
+            onEdit={(patch) => edit({ local: patch })}
+          />
+        )}
+
         {provider === "ollama" && (
           <>
             <PanelSectionRow>
@@ -469,7 +493,7 @@ export function SettingsPanel() {
             key={index}
             index={index}
             preset={preset}
-            models={draft[provider].models}
+            models={activeModels(draft)}
             onChange={(next) => {
               const list = [...draft.quick_questions];
               list[index] = next;
@@ -693,6 +717,129 @@ function QuickQuestionRow({
             <FaTimes />
           </DialogButton>
         </Focusable>
+      </PanelSectionRow>
+    </>
+  );
+}
+
+/** The on-device model: pick from models that suit a handheld, start or stop
+ *  the container, and watch a first-time download. */
+function LocalModelFields({
+  local,
+  onPick,
+  onEdit,
+}: {
+  local: LocalSettings;
+  onPick: (model: string) => Promise<void> | void;
+  onEdit: (patch: Partial<LocalSettings>) => void;
+}) {
+  const [status, setStatus] = useState<LocalStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [acting, setActing] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await api.localStatus());
+      setError(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? describeError(err) : String(err));
+    }
+  }, []);
+
+  // Poll while the state moves on by itself (download, load), and after the
+  // model choice changes.
+  useEffect(() => {
+    void refresh();
+  }, [refresh, local.model]);
+  useEffect(() => {
+    if (!status || !localIsBusy(status.phase)) return;
+    const timer = setTimeout(() => void refresh(), 2000);
+    return () => clearTimeout(timer);
+  }, [status, refresh]);
+
+  const act = async (work: () => Promise<LocalStatus>) => {
+    setActing(true);
+    try {
+      setStatus(await work());
+      setError(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? describeError(err) : String(err));
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const catalog = status?.catalog ?? [];
+  const selected = catalog.find((m) => m.id === local.model);
+  const phase = status?.phase;
+  const running = phase !== undefined && !["stopped", "error", "unavailable"].includes(phase);
+
+  return (
+    <>
+      <PanelSectionRow>
+        <DropdownItem
+          label="Model"
+          description={selected?.notes}
+          rgOptions={catalog.map((m) => ({
+            data: m.id,
+            label: `${m.label} · ~${m.approxGb.toFixed(1)} GB${m.recommended ? " · recommended" : ""}`,
+          }))}
+          selectedOption={local.model}
+          onChange={(option) => void onPick(option.data as string)}
+        />
+      </PanelSectionRow>
+
+      {status && (
+        <PanelSectionRow>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+            {localIsBusy(status.phase) && <Spinner style={{ height: 16, flexShrink: 0 }} />}
+            <span style={{ color: status.phase === "ready" ? "#8fd18f" : undefined }}>
+              {describeLocalStatus(status)}
+            </span>
+          </div>
+        </PanelSectionRow>
+      )}
+      {(status?.detail || error) && (
+        <PanelSectionRow>
+          <div style={{ fontSize: 11, opacity: 0.8, whiteSpace: "pre-wrap", color: phase === "error" || error ? "#ff8080" : undefined }}>
+            {error ?? status?.detail}
+          </div>
+        </PanelSectionRow>
+      )}
+
+      {phase !== "unavailable" && (
+        <PanelSectionRow>
+          <ButtonItem
+            layout="below"
+            disabled={acting || !status}
+            onClick={() => void act(running ? api.localStop : api.localStart)}
+          >
+            {running ? <FaStop style={{ marginRight: 8 }} /> : <FaPlay style={{ marginRight: 8 }} />}
+            {running ? "Stop (frees memory)" : `Start ${selected?.label ?? "model"}`}
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+
+      <PanelSectionRow>
+        <div style={{ fontSize: 12, opacity: 0.7, lineHeight: 1.4 }}>
+          Runs on this handheld in a container (podman). The first start
+          downloads llama.cpp and the model, which takes a while; after that it
+          starts in seconds. The game slows down while it answers; stop it when
+          you are done to free memory. For quicker answers, lower Capture →
+          Longest edge to 896.
+        </div>
+      </PanelSectionRow>
+
+      <PanelSectionRow>
+        <SliderField
+          label="Max reply tokens"
+          value={local.max_tokens}
+          min={256}
+          max={4096}
+          step={256}
+          showValue
+          onChange={(value) => onEdit({ max_tokens: value })}
+        />
       </PanelSectionRow>
     </>
   );

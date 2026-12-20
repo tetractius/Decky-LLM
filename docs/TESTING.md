@@ -33,6 +33,7 @@ request monkeypatches the transport.
 | `test_providers.py` | Request shape per provider, response parsing, refusal handling, HTTP status → message mapping, the two retry quirks |
 | `test_capture.py` | Strategy ordering and fallback, pinned-strategy behaviour, session-environment discovery, graceful degradation with no converter |
 | `test_chat.py` | Turn bookkeeping, image attachment rules (including recaptures mid-conversation), history windowing, model levels, one question at a time, and that base64 never reaches the frontend view |
+| `test_local_llm.py` | The on-device model manager with podman faked: the exact `podman run` command (loopback-only port, GPU, cache), every status phase, telling a first download from a quick start, start/stop, `ensure_ready` waiting vs explaining, and the provider end to end |
 | `test_install.py` | Runs `install.sh` for real against a fake Decky home: download and pinned versions, local ZIPs, refusing a ZIP that is not the plugin, provider setup (file mode `0600`, existing settings kept, the key never on a command line), uninstall and `--purge` |
 
 Some of these are guarding specific, non-obvious decisions rather than
@@ -109,6 +110,10 @@ layout — it is the part CI cannot reach.
     **Answering** row with a spinner, replaced by the answer when it lands.
 15. In the same conversation, **Capture again** on a different frame and ask a
     follow-up. Expect the answer to be about the *new* frame.
+16. **On this device**: Settings → Provider → On this device → **Start**.
+    Expect the status to go through downloading (with GB counting up), loading,
+    then **Ready**. Ask a quick question; note the answer time and the FPS dip.
+    **Stop** and confirm memory is freed.
 
 Also worth checking once per release:
 

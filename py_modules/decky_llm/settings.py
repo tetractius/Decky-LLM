@@ -15,6 +15,9 @@ import tempfile
 from typing import Any, Dict
 
 from .errors import ConfigError
+from .local_llm import CATALOG as LOCAL_CATALOG
+from .local_llm import DEFAULT_IMAGE as LOCAL_IMAGE
+from .local_llm import DEFAULT_MODEL as LOCAL_DEFAULT_MODEL
 
 SETTINGS_FILENAME = "settings.json"
 
@@ -106,6 +109,16 @@ DEFAULTS: Dict[str, Any] = {
         "models": {"fast": "", "balanced": "", "best": ""},
         "max_tokens": 2048,
     },
+    # A vision model on the handheld itself, which the plugin runs in a
+    # llama.cpp container (see local_llm.py). One model serves every level.
+    "local": {
+        "model": LOCAL_DEFAULT_MODEL,
+        # Loopback port the container publishes on.
+        "port": 8181,
+        "image": LOCAL_IMAGE,
+        "context": 8192,
+        "max_tokens": 1024,
+    },
     "ollama": {
         "api_key": "",
         "base_url": "http://localhost:11434",
@@ -132,9 +145,11 @@ DEFAULTS: Dict[str, Any] = {
     },
 }
 
-PROVIDERS = ("anthropic", "openai", "llamacpp", "ollama")
+PROVIDERS = ("anthropic", "openai", "llamacpp", "local", "ollama")
 #: Providers that work without an API key.
-KEYLESS_PROVIDERS = ("llamacpp", "ollama")
+KEYLESS_PROVIDERS = ("llamacpp", "local", "ollama")
+#: Providers that map each model level to its own model. `local` runs one.
+TIERED_PROVIDERS = ("anthropic", "openai", "llamacpp", "ollama")
 CAPTURE_STRATEGIES = (
     "auto",
     "gamescopectl",
@@ -164,7 +179,7 @@ def normalize(data: Dict[str, Any]) -> Dict[str, Any]:
             {"question": q, "tier": "fast"} if isinstance(q, str) else q
             for q in questions
         ]
-    for name in PROVIDERS:
+    for name in TIERED_PROVIDERS:
         config = data.get(name)
         if isinstance(config, dict) and "model" in config:
             legacy = config.pop("model")
@@ -266,6 +281,17 @@ def validate(data: Dict[str, Any]) -> None:
                 "characters."
             )
 
+    local = data.get("local", {})
+    if local.get("model") not in {model.id for model in LOCAL_CATALOG}:
+        raise ConfigError(
+            f"Unknown local model {local.get('model')!r}. Pick one in Settings."
+        )
+    port = local.get("port")
+    if not isinstance(port, int) or not 1024 <= port <= 65535:
+        raise ConfigError("local.port must be a number between 1024 and 65535.")
+    if not isinstance(local.get("context"), int) or local["context"] < 1024:
+        raise ConfigError("local.context must be at least 1024.")
+
     for key in ("history_limit", "request_timeout"):
         value = data.get(key)
         if not isinstance(value, int) or value <= 0:
@@ -276,6 +302,8 @@ def validate(data: Dict[str, Any]) -> None:
         max_tokens = config.get("max_tokens")
         if not isinstance(max_tokens, int) or max_tokens <= 0:
             raise ConfigError(f"{name}.max_tokens must be a positive whole number.")
+        if name not in TIERED_PROVIDERS:
+            continue
         models = config.get("models")
         if not isinstance(models, dict) or not all(
             isinstance(models.get(tier), str) for tier in TIERS
@@ -365,6 +393,14 @@ class Settings:
             )
             for name in PROVIDERS
         }
+        # The on-device model needs nothing set up front.
+        redacted["_configured"]["local"] = True
+        # Its display name, so the panel can say "Gemma 4 E4B" without the
+        # catalog. Read-only: never stored.
+        local_model = redacted.get("local", {}).get("model")
+        redacted["_local_label"] = next(
+            (m.label for m in LOCAL_CATALOG if m.id == local_model), local_model or ""
+        )
         return redacted
 
     def update(self, patch: Dict[str, Any]) -> Dict[str, Any]:
@@ -405,7 +441,8 @@ class Settings:
         config = copy.deepcopy(self._data.get(name, {}))
         config["provider"] = name
         config["tier"] = tier
-        config["model"] = (config.get("models") or {}).get(tier, "").strip()
+        if name in TIERED_PROVIDERS:
+            config["model"] = (config.get("models") or {}).get(tier, "").strip()
         return config
 
 

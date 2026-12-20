@@ -213,6 +213,13 @@ class TestSetup:
         urls = [arg for call in curl_calls(env) for arg in call["args"]]
         assert "http://192.168.1.10:11434/api/tags" in urls
 
+    def test_the_on_device_model_can_be_chosen(self, env):
+        result = run(env, extra={"DECKY_LLM_PROVIDER": "local", "PODMAN": "definitely-not-installed"})
+        assert result.returncode == 0, result.stderr
+        with open(settings_path(env)) as fh:
+            assert json.load(fh)["provider"] == "local"
+        assert "podman was not found" in result.stderr
+
     def test_settings_written_by_the_installer_load_in_the_plugin(self, env):
         from decky_llm.settings import Settings
 

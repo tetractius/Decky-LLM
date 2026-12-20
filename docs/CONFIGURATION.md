@@ -46,7 +46,7 @@ screenshot attached. Use **New conversation** when you switch games.
 
 ### `provider`
 
-`anthropic` | `openai` | `llamacpp` | `ollama`. Which service questions go to.
+`anthropic` | `openai` | `llamacpp` | `local` | `ollama`. Which service questions go to.
 Each provider keeps its own key, URL and models, so you can switch back and
 forth without re-entering anything.
 
@@ -107,6 +107,34 @@ llama-server -m model.gguf --mmproj mmproj.gguf --host 0.0.0.0 --port 8080
 ```
 
 Without `--mmproj` the server accepts text but cannot see the screenshot.
+
+### On this device (`local`)
+
+The plugin runs llama.cpp in a rootless podman container on the handheld and
+talks to it on `127.0.0.1`. One model serves all three levels.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `model` | `gemma-4-e4b` | One of `gemma-4-e4b`, `gemma-4-e2b`, `gemma-3-4b`, `qwen2.5-vl-3b`, `qwen2.5-vl-7b`. The Settings dropdown shows sizes and what each is good for. |
+| `port` | `8181` | Loopback port the container publishes on. Change only if something else uses it. |
+| `image` | `ghcr.io/ggml-org/llama.cpp:server-vulkan` | llama.cpp's Vulkan server build. |
+| `context` | `8192` | Context size passed to llama-server (`--ctx-size`). Higher uses more memory. |
+| `max_tokens` | `1024` | |
+
+**Lifecycle.** **Start** in Settings (or any question) starts the container.
+The first start pulls the image and downloads the model plus its vision
+projector (`-hf`), which can take a while; the status line shows progress.
+Asking during that first download returns a message with the progress instead
+of waiting. Later starts take seconds; a question waits up to ~45 s for the
+model to load. **Stop** removes the container and frees its memory; downloads
+stay cached in `~/homebrew/data/decky-llm/models` until you uninstall.
+
+**When it will not start**, the status line shows the reason and the end of
+the container's log. Common causes: podman missing (SteamOS before 3.5), no
+network on first start, or the GPU device not reachable from a rootless
+container — `podman run --rm --device /dev/dri --group-add keep-groups
+ghcr.io/ggml-org/llama.cpp:server-vulkan --list-devices` in Desktop Mode shows
+whether llama.cpp can see the GPU.
 
 ### Ollama
 

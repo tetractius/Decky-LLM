@@ -19,6 +19,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from . import local_llm
 from .errors import ConfigError, ProviderError, RefusalError
 from .http import RETRYABLE_STATUSES, join_url, post_json
 from .log import logger
@@ -404,6 +405,42 @@ class LlamaCppProvider(OpenAIProvider):
 
 
 # ---------------------------------------------------------------------------
+# On this device: llama.cpp in a container the plugin runs itself
+
+
+class LocalProvider(LlamaCppProvider):
+    """A vision model on the handheld, served by a container from local_llm.
+
+    Same wire format as llama.cpp, on 127.0.0.1. Before each request it makes
+    sure the container is up, starting it when needed.
+    """
+
+    name = "On-device model"
+
+    def model(self) -> str:
+        # llama-server answers with the one model it loaded.
+        return ""
+
+    def build(self, system: str, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+        port = int(self.config.get("port", 8181))
+        self.config = dict(self.config, base_url=f"http://127.0.0.1:{port}")
+        return super().build(system, messages)
+
+    def complete(self, system: str, messages: List[Dict[str, Any]]) -> Reply:
+        local_llm.manager().ensure_ready(
+            self.config.get("model", local_llm.DEFAULT_MODEL),
+            int(self.config.get("port", 8181)),
+            image=self.config.get("image", local_llm.DEFAULT_IMAGE),
+            context=int(self.config.get("context", 8192)),
+        )
+        reply = super().complete(system, messages)
+        reply.model = local_llm.find_model(
+            self.config.get("model", local_llm.DEFAULT_MODEL)
+        ).label
+        return reply
+
+
+# ---------------------------------------------------------------------------
 # Ollama
 
 
@@ -470,6 +507,7 @@ PROVIDERS = {
     "anthropic": AnthropicProvider,
     "openai": OpenAIProvider,
     "llamacpp": LlamaCppProvider,
+    "local": LocalProvider,
     "ollama": OllamaProvider,
 }
 

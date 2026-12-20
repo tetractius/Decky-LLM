@@ -15,6 +15,7 @@ import { ApiError, api } from "../api";
 import { askInBackground } from "../quick";
 import { CHAT_ROUTE } from "../routes";
 import {
+  activeModels,
   describeError,
   describeTier,
   formatBytes,
@@ -86,7 +87,7 @@ export function ChatPanel() {
     q.question.trim(),
   );
   const closeMenu = settings?.quick_close_menu ?? true;
-  const models = settings ? settings[settings.provider].models : null;
+  const models = settings ? activeModels(settings) : null;
   const modelFor = (tier: Tier) => (models ? models[tier] : "");
 
   const onChatTier = (tier: Tier) =>

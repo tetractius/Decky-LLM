@@ -24,6 +24,7 @@ if _PY_MODULES not in sys.path:
     sys.path.insert(0, _PY_MODULES)
 
 from decky_llm import capture as capture_mod  # noqa: E402
+from decky_llm import local_llm  # noqa: E402
 from decky_llm.chat import ChatSession  # noqa: E402
 from decky_llm.errors import DeckyLLMError  # noqa: E402
 from decky_llm.http import join_url, post_json  # noqa: E402
@@ -97,6 +98,12 @@ class Plugin:
         self.runtime_dir = _runtime_dir()
         os.makedirs(self.runtime_dir, exist_ok=True)
         self.chat = ChatSession(self.settings, self.runtime_dir)
+        # Models for the on-device provider are cached next to captures, so
+        # uninstalling removes them too.
+        local_llm.configure(
+            os.path.join(self.runtime_dir, "models"),
+            home=getattr(decky, "DECKY_USER_HOME", None) or os.path.expanduser("~"),
+        )
 
         decky.logger.info("decky-llm: ready (provider=%s)", self.settings.data["provider"])
 
@@ -104,8 +111,13 @@ class Plugin:
         decky.logger.info("decky-llm: unloading")
 
     async def _uninstall(self) -> None:
-        """Remove captured frames. Settings are left for Decky to clean up."""
+        """Stop the on-device model and remove captures and downloaded models.
+        Settings are left for Decky to clean up."""
         try:
+            try:
+                await off_thread(local_llm.manager().stop)
+            except Exception:  # noqa: BLE001 - best effort; podman may be gone
+                pass
             shutil.rmtree(_runtime_dir(), ignore_errors=True)
         finally:
             decky.logger.info("decky-llm: uninstalled")
@@ -181,6 +193,29 @@ class Plugin:
             [{"role": "user", "text": "Say ok.", "image": None}],
         )
         return {"provider": reply.provider, "model": reply.model, "reply": reply.text}
+
+    # -- on-device model -------------------------------------------------
+
+    @result
+    async def local_status(self) -> Dict[str, Any]:
+        local = self.settings.data["local"]
+        status = await off_thread(
+            local_llm.manager().status, local["model"], local["port"]
+        )
+        return {**status, "catalog": local_llm.catalog_public()}
+
+    @result
+    async def local_start(self) -> Dict[str, Any]:
+        local = self.settings.data["local"]
+        local_llm.manager().start(
+            local["model"], local["port"], local["image"], local["context"]
+        )
+        return await self.local_status.__wrapped__(self)
+
+    @result
+    async def local_stop(self) -> Dict[str, Any]:
+        await off_thread(local_llm.manager().stop)
+        return await self.local_status.__wrapped__(self)
 
     @result
     async def list_ollama_models(self) -> Dict[str, Any]:

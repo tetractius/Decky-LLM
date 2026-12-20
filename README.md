@@ -3,19 +3,20 @@
 Ask an AI about the game you're playing, without leaving it.
 
 A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin for
-handhelds running a gamescope session — Steam Deck on SteamOS, ROG Ally on
-Bazzite. Tap a button: it screenshots the frame you're looking at, asks your
-question about it, and the answer pops up as a notification while the game
-keeps running.
+handhelds running a gamescope session — **Steam Deck** on SteamOS and **ROG
+Ally X** on Bazzite. Tap a button: it screenshots the frame you're looking at,
+asks your question about it, and the answer pops up as a notification while
+the game keeps running.
 
-Works with **Claude**, **OpenAI**, or your own **llama.cpp** / **Ollama**
-server. Bring your own API key; nothing is sent anywhere except the provider
-you pick.
+Works with **Claude**, **OpenAI**, your own **llama.cpp** / **Ollama** server,
+or a small vision model running **on the handheld itself** — free, offline,
+no account. Bring your own API key; nothing is sent anywhere except the
+provider you pick.
 
 ## 1. Install
 
-You need [Decky Loader](https://decky.xyz) already installed (Bazzite:
-`ujust install-decky`).
+You need [Decky Loader](https://decky.xyz) already installed. On Bazzite:
+`ujust install-decky` in Desktop Mode.
 
 ### The easy way: the installer
 
@@ -26,15 +27,15 @@ curl -fsSL https://raw.githubusercontent.com/tetractius/Decky-LLM/main/install.s
 ```
 
 It downloads the latest release, installs it into Decky, and then asks which
-AI you want to use. Paste your API key there — much easier than typing it with
-a gamepad later. It checks the key works, restarts Decky, and you're done:
-go back to Game Mode.
+AI you want to use. Paste your API key there (Ctrl+Shift+V) — much easier than
+typing it with a gamepad later. It checks the key works, restarts Decky, and
+you're done: go back to Game Mode.
 
 - It asks for your password once, to write into Decky's folder. On a Steam
   Deck that has never had one, run `passwd` first.
 - Run the same line again to **update**. Your settings and keys are kept.
 - To **uninstall**: `... | bash -s -- --uninstall` (add `--purge` to also
-  delete your settings and API keys).
+  delete your settings, API keys and downloaded models).
 
 ### Without a terminal: from Decky itself
 
@@ -50,20 +51,81 @@ provider in the plugin's Settings, as below.
 
 More detail, troubleshooting and manual install: [docs/INSTALL.md](docs/INSTALL.md).
 
+### On a ROG Ally X with Bazzite
+
+Bazzite's Game Mode is the same gamescope session SteamOS uses, and Decky runs
+there the same way, so everything above applies. A few things specific to it:
+
+- **Check screenshots first.** The plugin tries several screenshot methods in
+  turn, and which one works depends on the gamescope build. Open
+  **Settings → Test capture** once: it says which method worked, or what
+  failed. See [docs/CONFIGURATION.md § Capture](docs/CONFIGURATION.md#capture)
+  if none does.
+- **Image shrinking.** The Ally X screen is 1920×1080; the plugin shrinks
+  screenshots to 1280 px to save cost and time, using ffmpeg or ImageMagick.
+  **Test capture** shows whether it found one. If not:
+  `rpm-ostree install ImageMagick`, then reboot.
+- **A server at home.** If you run llama.cpp or Ollama on another machine,
+  ZeroTier or Tailscale on the Ally lets you reach it away from home: use that
+  machine's ZeroTier/Tailscale address as the server URL.
+- **On-device models** have room here: the Ally X has 24 GB of memory shared
+  with its Radeon 780M. See [Run a model on the handheld](#4-run-a-model-on-the-handheld-itself).
+
 ## 2. Set up your AI provider
 
-If the installer already asked you, skip this. Otherwise: `···` → plug icon
-→ **Decky LLM** → **Settings** → **Provider**.
+Pick one:
 
 | Provider | What you need |
 |---|---|
 | **Claude** (Anthropic) | An API key from [console.anthropic.com](https://console.anthropic.com) |
 | **OpenAI** | An API key from [platform.openai.com](https://platform.openai.com) |
+| **On this device** | Nothing — the plugin runs a small vision model on the handheld ([section 4](#4-run-a-model-on-the-handheld-itself)). Needs podman, which Bazzite and SteamOS 3.5+ include |
 | **llama.cpp** | `llama-server` running a vision model on your network, started with `--mmproj` and `--host 0.0.0.0`. No key needed |
 | **Ollama** | An Ollama server on your network with a vision model pulled, started with `OLLAMA_HOST=0.0.0.0`. No key needed |
 
-Then tap **Test provider** — it sends one tiny request per model and tells you
-each one answered.
+### Three ways to enter keys and server addresses
+
+**A. The installer** (easiest). It asks for the provider and takes the key or
+server URL, checks it, and saves it. Run it again any time to change provider
+— it reinstalls the latest version, keeps your other settings, and asks again.
+
+**B. In the plugin, in Game Mode.** **Decky LLM → Settings → Provider**:
+
+| Provider | What you fill in |
+|---|---|
+| Claude | API key; the model for Fast / Balanced / Best (dropdowns); effort; max tokens |
+| OpenAI | API key; a model per level; base URL (only for a gateway) |
+| On this device | Which model (a list chosen for handhelds); **Start** / **Stop** |
+| llama.cpp | Server URL (e.g. `http://192.168.1.10:8080`); key only if it uses `--api-key`; model names optional |
+| Ollama | Server URL; a model per level (**Pick from the server's models** turns them into dropdowns) |
+
+Then **Save changes** and **Test provider** — it sends one tiny request per
+model and lists who answered. Typing a key works with the on-screen keyboard
+(Steam + X), but it's long; that's what A is for.
+
+**C. Edit the settings file** in Desktop Mode:
+`~/homebrew/settings/decky-llm/settings.json`. Put in only what you want to
+change — everything else keeps its default:
+
+```json
+{
+  "provider": "anthropic",
+  "anthropic": { "api_key": "sk-ant-..." },
+  "openai": { "api_key": "sk-..." },
+  "llamacpp": { "base_url": "http://192.168.1.10:8080" },
+  "ollama": {
+    "base_url": "http://192.168.1.10:11434",
+    "models": { "fast": "gemma3:4b", "balanced": "gemma3:12b", "best": "gemma3:27b" }
+  }
+}
+```
+
+Then restart Decky so the plugin reads it:
+`sudo systemctl restart plugin_loader`. (The plugin keeps its settings in
+memory and writes them back when you change something in its panel, so edit
+the file, then restart, before touching Settings again.) Every setting is
+described in [docs/CONFIGURATION.md](docs/CONFIGURATION.md). The file holds
+your keys: it is private to your user (mode `0600`) — don't share it.
 
 ### Three model levels: Fast, Balanced, Best
 
@@ -78,7 +140,8 @@ Every provider has three model levels, and you choose which model sits on each:
 Quick questions use **Fast** unless you say otherwise. Typed questions use the
 level picked in the **Model** dropdown next to **Ask** (Best by default). On
 OpenAI or a self-hosted server, set the three levels to whatever models you
-have — or the same model on all three.
+have — or the same model on all three. **On this device** runs one model for
+all three.
 
 ## 3. Use it
 
@@ -103,7 +166,69 @@ questions**.
 
 **What it costs.** Each answer shows its token count. On Claude, a quick
 question on Haiku 5.5 costs a fraction of a cent; a typed question on
-Opus 5.5 at the default low effort is around a cent or two.
+Opus 5.5 at the default low effort is around a cent or two. On this device
+it's free.
+
+## 4. Run a model on the handheld itself
+
+Choose **On this device** as the provider. The plugin runs
+[llama.cpp](https://github.com/ggml-org/llama.cpp) in a container (rootless
+podman) using the handheld's GPU through Vulkan. Nothing leaves the device,
+and it works offline once set up.
+
+**Pick a model** in **Settings → Provider → Model**. The list holds small
+vision models that fit next to a running game:
+
+| Model | Download | Good for |
+|---|---|---|
+| **Gemma 4 E4B** (recommended) | ~4.5 GB | Best all-rounder for a handheld; built for on-device use |
+| Gemma 4 E2B | ~3 GB | Lightest and fastest, rougher answers. The pick for a Steam Deck (16 GB) |
+| Gemma 3 4B | ~3.4 GB | llama.cpp's own reference vision model; very well tested |
+| Qwen2.5-VL 3B | ~3.2 GB | Reading on-screen text, menus and translations |
+| Qwen2.5-VL 7B | ~6 GB | Smartest of the list, but slower and heavier while gaming. Ally X only |
+
+Sizes are approximate.
+
+**Start it** with **Start** (or just ask a question — that starts it too).
+The first start downloads llama.cpp and then the model; the panel shows
+progress ("Downloading Gemma 4 E4B: 1.2 of ~4.5 GB"). After that it starts in
+seconds. **Stop (frees memory)** when you're done playing.
+
+**What to expect** (rough estimates from the hardware, not measurements):
+
+- **Speed:** a few seconds per answer on an Ally X. Reading the screenshot is
+  the slow part — lowering **Capture → Longest edge** to 896 speeds it up.
+- **The game slows down while it answers**, because the game and the model
+  share the GPU — expect an FPS dip for those seconds, and more battery
+  drain. Between questions the model only holds memory (about 3–6 GB).
+- **Quality:** good for "what is this?" and translating on-screen text;
+  noticeably weaker than Claude on strategy questions.
+
+**Or run it on another machine.** A home server or desktop can run much
+bigger models without slowing the game. Run llama.cpp there and pick
+**llama.cpp** as the provider:
+
+```bash
+llama-server -hf ggml-org/gemma-3-12b-it-GGUF --host 0.0.0.0 --port 8080
+```
+
+`-hf` downloads the model and its vision projector together. (Ollama works the
+same way: `OLLAMA_HOST=0.0.0.0 ollama serve`, then pull a vision model.)
+
+**How it works, if you want to run it by hand:** the plugin's container is
+the equivalent of
+
+```bash
+podman run -d --name decky-llm-local --device /dev/dri --group-add keep-groups \
+  --security-opt label=disable -p 127.0.0.1:8181:8080 \
+  -e LLAMA_CACHE=/models -v ~/homebrew/data/decky-llm/models:/models \
+  ghcr.io/ggml-org/llama.cpp:server-vulkan \
+  -hf ggml-org/gemma-4-E4B-it-GGUF --host 0.0.0.0 --port 8080 --n-gpu-layers 99
+```
+
+It listens on the handheld only (`127.0.0.1`), never on your network.
+Downloaded models live in `~/homebrew/data/decky-llm/models` and are removed
+when you uninstall the plugin.
 
 ## Build from source
 
@@ -151,7 +276,13 @@ screenshot is sent at full resolution and no preview thumbnail is shown.
 
 ## Status and caveats
 
-This is a young plugin. Two things are worth knowing up front:
+This is a young plugin. A few things are worth knowing up front:
+
+- **Not yet run on real hardware.** Everything is covered by tests off-device,
+  but the first on-device run is still to come — see the checklist in
+  [docs/TESTING.md](docs/TESTING.md#on-device-smoke-test).
+- **The on-device models are new.** The model list, sizes and speed notes are
+  estimates from the hardware specs and llama.cpp's docs, not measurements.
 
 - **The gamescope capture paths have not been verified against every gamescope
   build.** The fallback chain, the pinnable strategy setting, and the **Test

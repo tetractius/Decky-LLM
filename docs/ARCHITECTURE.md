@@ -140,6 +140,20 @@ The transcript records which model wrote each answer (`Turn.model`), and only
 answer *text* is resent, so one conversation can move between levels — or
 providers — freely.
 
+### The on-device model
+
+`local_llm.py` owns one rootless podman container running llama.cpp's Vulkan
+server, published on `127.0.0.1` only. `LocalProvider` is the llama.cpp
+adapter pointed at that port, plus one step before each request:
+`ensure_ready()`, which starts the container if needed and waits through a
+short load, but answers a first-time download with its progress instead of
+blocking a question for minutes. Long work (image pull, `podman run`) happens
+on a background thread; the Settings panel polls `local_status` while the
+phase is moving. Download progress comes from the size of this model's files
+in the cache folder, which is also how a cached model's quick start is told
+apart from a real download. Every podman call and the health probe are
+injected, so `tests/test_local_llm.py` covers all of it without a container.
+
 ### Anthropic request specifics
 
 Two details in `providers.py` are not obvious and will bite anyone editing it:

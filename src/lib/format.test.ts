@@ -5,7 +5,10 @@ import {
   formatBytes,
   formatUsage,
   looksMasked,
+  activeModels,
+  describeLocalStatus,
   describeTier,
+  localIsBusy,
   providerLabel,
   shortModelName,
   toastPreview,
@@ -120,6 +123,7 @@ describe("providerLabel", () => {
   it("names the providers we know", () => {
     expect(providerLabel("anthropic")).toBe("Claude (Anthropic)");
     expect(providerLabel("llamacpp")).toBe("llama.cpp (self-hosted)");
+    expect(providerLabel("local")).toBe("On this device (llama.cpp)");
     expect(providerLabel("ollama")).toBe("Ollama (self-hosted)");
   });
 
@@ -166,5 +170,48 @@ describe("describeTier", () => {
   it("pairs the level with the model", () => {
     expect(describeTier("fast", "claude-haiku-5-5")).toBe("Fast · Haiku 5.5");
     expect(describeTier("best", "")).toBe("Best · server default");
+  });
+});
+
+describe("activeModels", () => {
+  const base = {
+    local: { model: "gemma-4-e4b", port: 8181, image: "i", context: 8192, max_tokens: 1024 },
+    anthropic: { models: { fast: "claude-haiku-5-5", balanced: "claude-sonnet-5-5", best: "claude-opus-5-5" } },
+  };
+
+  it("uses the provider's own levels", () => {
+    expect(activeModels({ ...base, provider: "anthropic" }).fast).toBe("claude-haiku-5-5");
+  });
+
+  it("puts the one on-device model on every level, by name", () => {
+    expect(activeModels({ ...base, provider: "local", _local_label: "Gemma 4 E4B" })).toEqual({
+      fast: "Gemma 4 E4B",
+      balanced: "Gemma 4 E4B",
+      best: "Gemma 4 E4B",
+    });
+  });
+
+  it("falls back to the id without a name", () => {
+    expect(activeModels({ ...base, provider: "local" }).best).toBe("gemma-4-e4b");
+  });
+});
+
+describe("describeLocalStatus", () => {
+  const status = { label: "Gemma 4 E4B", approxGb: 4.5, downloadedBytes: 1_234_000_000 };
+
+  it("shows download progress", () => {
+    expect(describeLocalStatus({ ...status, phase: "downloading" })).toBe(
+      "Downloading Gemma 4 E4B: 1.2 of ~4.5 GB",
+    );
+  });
+
+  it("names the model when ready", () => {
+    expect(describeLocalStatus({ ...status, phase: "ready" })).toBe("Ready: Gemma 4 E4B");
+  });
+
+  it("knows which phases move on by themselves", () => {
+    expect(localIsBusy("downloading")).toBe(true);
+    expect(localIsBusy("ready")).toBe(false);
+    expect(localIsBusy("error")).toBe(false);
   });
 });

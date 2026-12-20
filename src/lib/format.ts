@@ -5,12 +5,20 @@
  * See docs/TESTING.md for why the components themselves are not unit-tested.
  */
 
-import type { ProviderName, Tier, Usage } from "../types";
+import type {
+  LocalStatus,
+  PluginSettings,
+  ProviderName,
+  Tier,
+  TierModels,
+  Usage,
+} from "../types";
 
 const PROVIDER_LABELS: Record<ProviderName, string> = {
   anthropic: "Claude (Anthropic)",
   openai: "OpenAI",
   llamacpp: "llama.cpp (self-hosted)",
+  local: "On this device (llama.cpp)",
   ollama: "Ollama (self-hosted)",
 };
 
@@ -34,6 +42,54 @@ export function shortModelName(model: string): string {
   const [, family, major, minor] = claude;
   const name = family.charAt(0).toUpperCase() + family.slice(1);
   return minor ? `${name} ${major}.${minor}` : `${name} ${major}`;
+}
+
+/** Which model each level uses for the active provider. The on-device
+ *  provider runs one model, so every level shows its name. */
+export function activeModels(
+  settings: Pick<PluginSettings, "provider" | "local"> &
+    Partial<Pick<PluginSettings, "_local_label">> & {
+      [K in Exclude<ProviderName, "local">]?: { models: TierModels };
+    },
+): TierModels {
+  if (settings.provider === "local") {
+    const name = settings._local_label || settings.local.model;
+    return { fast: name, balanced: name, best: name };
+  }
+  return settings[settings.provider]?.models ?? { fast: "", balanced: "", best: "" };
+}
+
+/** Status line for the on-device model, e.g. `Downloading: 1.2 of ~4.5 GB`. */
+export function describeLocalStatus(status: Pick<
+  LocalStatus,
+  "phase" | "label" | "approxGb" | "downloadedBytes"
+>): string {
+  const gb = (status.downloadedBytes / 1e9).toFixed(1);
+  switch (status.phase) {
+    case "unavailable":
+      return "Not available on this device";
+    case "stopped":
+      return "Stopped";
+    case "pulling":
+      return "Setting up: downloading llama.cpp…";
+    case "starting":
+      return `Starting ${status.label}…`;
+    case "downloading":
+      return `Downloading ${status.label}: ${gb} of ~${status.approxGb.toFixed(1)} GB`;
+    case "loading":
+      return `Loading ${status.label} into memory…`;
+    case "ready":
+      return `Ready: ${status.label}`;
+    case "error":
+      return "Could not start";
+    default:
+      return status.phase;
+  }
+}
+
+/** True while the status will change by itself, so the panel should poll. */
+export function localIsBusy(phase: string): boolean {
+  return ["pulling", "starting", "downloading", "loading"].includes(phase);
 }
 
 /** `Fast · Haiku 5.5`, for dropdowns and button captions. */

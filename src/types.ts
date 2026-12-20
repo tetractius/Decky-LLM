@@ -4,7 +4,7 @@
  * change it here too -- there is no codegen keeping them in sync.
  */
 
-export type ProviderName = "anthropic" | "openai" | "llamacpp" | "ollama";
+export type ProviderName = "anthropic" | "openai" | "llamacpp" | "local" | "ollama";
 
 /** Model levels. Each provider maps every level to one of its models. */
 export type Tier = "fast" | "balanced" | "best";
@@ -58,6 +58,44 @@ export interface OpenAISettings {
 export type LlamaCppSettings = OpenAISettings;
 export type OllamaSettings = OpenAISettings;
 
+/** The on-device model: one catalog model serves every level. */
+export interface LocalSettings {
+  model: string;
+  port: number;
+  image: string;
+  context: number;
+  max_tokens: number;
+}
+
+export interface LocalModel {
+  id: string;
+  label: string;
+  approxGb: number;
+  notes: string;
+  recommended: boolean;
+}
+
+export type LocalPhase =
+  | "unavailable"
+  | "stopped"
+  | "pulling"
+  | "starting"
+  | "downloading"
+  | "loading"
+  | "ready"
+  | "error";
+
+export interface LocalStatus {
+  phase: LocalPhase;
+  model: string;
+  label: string;
+  approxGb: number;
+  downloadedBytes: number;
+  cached: boolean;
+  detail: string | null;
+  catalog: LocalModel[];
+}
+
 export interface CaptureSettings {
   strategy: CaptureStrategy;
   max_edge: number;
@@ -82,8 +120,11 @@ export interface PluginSettings {
   anthropic: AnthropicSettings;
   openai: OpenAISettings;
   llamacpp: LlamaCppSettings;
+  local: LocalSettings;
   ollama: OllamaSettings;
   capture: CaptureSettings;
+  /** Display name of the on-device model. Read-only, backend-computed. */
+  _local_label: string;
   /** Which providers currently hold credentials. Read-only, backend-computed. */
   _configured: Record<ProviderName, boolean>;
 }
