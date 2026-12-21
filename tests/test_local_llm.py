@@ -94,6 +94,13 @@ def cache_model(tmp_path, model_id, partial=False):
     (cache / name).write_bytes(b"x" * 500)
 
 
+class TestPodmanEnv:
+    def test_podman_does_not_inherit_deckys_bundled_libraries(self, monkeypatch):
+        monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/_MEIdecky")
+        monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+        assert "LD_LIBRARY_PATH" not in local_llm.podman_env("/home/deck")
+
+
 class TestCatalog:
     def test_has_one_recommended_default(self):
         recommended = [m for m in CATALOG if m.recommended]

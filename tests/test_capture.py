@@ -66,6 +66,56 @@ class TestSessionEnv:
         assert "WAYLAND_DISPLAY" not in env
 
 
+class TestHostEnv:
+    """Regression: Decky Loader is a PyInstaller bundle whose LD_LIBRARY_PATH
+    points at its own old libstdc++. gamescopectl (built with GCC 16) then
+    died with "symbol lookup error: undefined symbol: _ZNSt8__format15__do_
+    vformat_to..." when started by the plugin, while working from a shell."""
+
+    def test_restores_the_original_value_pyinstaller_saved(self):
+        env = capture_mod.host_env(
+            {"LD_LIBRARY_PATH": "/tmp/_MEIabc123", "LD_LIBRARY_PATH_ORIG": "/opt/mylibs", "X": "1"}
+        )
+        assert env["LD_LIBRARY_PATH"] == "/opt/mylibs"
+        assert "LD_LIBRARY_PATH_ORIG" not in env
+        assert env["X"] == "1"
+
+    def test_an_empty_original_means_unset(self):
+        env = capture_mod.host_env({"LD_LIBRARY_PATH": "/tmp/_MEIabc123", "LD_LIBRARY_PATH_ORIG": ""})
+        assert "LD_LIBRARY_PATH" not in env
+
+    def test_without_an_original_only_bundle_dirs_are_dropped(self):
+        env = capture_mod.host_env({"LD_LIBRARY_PATH": "/tmp/_MEIxyz:/opt/keep"})
+        assert env["LD_LIBRARY_PATH"] == "/opt/keep"
+
+    def test_the_running_bundle_dir_is_dropped_wherever_it_lives(self, monkeypatch):
+        monkeypatch.setattr(capture_mod.sys, "_MEIPASS", "/home/deck/homebrew/services/.bundle", raising=False)
+        env = capture_mod.host_env({"LD_LIBRARY_PATH": "/home/deck/homebrew/services/.bundle/lib"})
+        assert "LD_LIBRARY_PATH" not in env
+
+    def test_a_normal_environment_is_untouched(self):
+        assert capture_mod.host_env({"PATH": "/usr/bin", "HOME": "/home/deck"}) == {
+            "PATH": "/usr/bin",
+            "HOME": "/home/deck",
+        }
+
+    def test_every_program_started_by_run_gets_the_clean_environment(self, monkeypatch):
+        monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/_MEIdecky")
+        monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+        seen = {}
+
+        def fake_run(cmd, **kwargs):
+            seen.update(kwargs)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr(capture_mod.subprocess, "run", fake_run)
+        capture_mod._run(["magick", "a.png", "b.jpg"])  # no env passed, as postprocess does
+        assert "LD_LIBRARY_PATH" not in seen["env"]
+
+        capture_mod._run(["gamescopectl"], env={"LD_LIBRARY_PATH": "/tmp/_MEIdecky", "A": "b"})
+        assert seen["env"] == {"A": "b"}
+
+
 class TestGamescopeDiscovery:
     """Regression: on a ROG Ally X (Bazzite, gamescope 3.17) the backend had
     no GAMESCOPE_WAYLAND_DISPLAY, so gamescopectl failed with "Failed to open

@@ -554,6 +554,14 @@ export function SettingsPanel() {
         </PanelSectionRow>
         <PanelSectionRow>
           <ToggleField
+            label="Tell the AI the game and device"
+            description="Sends the running game's name, your playtime in it, and your device and OS with each question, so answers are about your game, not just the picture."
+            checked={draft.include_context}
+            onChange={(value) => apply({ include_context: value })}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField
             label="Resend screenshot every turn"
             description="Off is usually right: the image stays in the transcript already."
             checked={draft.resend_image_each_turn}

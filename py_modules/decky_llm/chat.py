@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from . import capture as capture_mod
+from . import context as context_mod
 from .errors import ConfigError
 from .log import logger
 from .providers import Reply, build_provider, encode_image
@@ -39,6 +40,11 @@ class Turn:
     created_at: float = field(default_factory=time.time)
     #: The model that wrote an assistant turn, so the transcript can say so.
     model: str = ""
+    #: Context block sent ahead of a user turn's text (game, device, OS).
+    #: Sent to the provider, never shown in the transcript.
+    context: str = ""
+    #: The game a user turn was asked about, for the transcript.
+    game: str = ""
 
     def public(self) -> Dict[str, Any]:
         """The frontend-safe view: no base64, just a flag."""
@@ -48,7 +54,11 @@ class Turn:
             "hasImage": self.image is not None,
             "createdAt": self.created_at,
             "model": self.model,
+            "game": self.game,
         }
+
+    def wire_text(self) -> str:
+        return f"{self.context}\n\n{self.text}" if self.context else self.text
 
 
 class ChatSession:
@@ -163,7 +173,7 @@ class ChatSession:
     # -- asking ---------------------------------------------------------
 
     def capture_and_ask(
-        self, question: str, tier: Optional[str] = None
+        self, question: str, tier: Optional[str] = None, game: Any = None
     ) -> Dict[str, Any]:
         """One-press flow: grab the current frame, then ask about it.
 
@@ -174,11 +184,13 @@ class ChatSession:
         if not (question or "").strip():
             raise ConfigError("Type a question first.")
         screenshot = self.take_screenshot()
-        result = self.ask(question, tier)
+        result = self.ask(question, tier, game)
         result["screenshot"] = screenshot
         return result
 
-    def ask(self, question: str, tier: Optional[str] = None) -> Dict[str, Any]:
+    def ask(
+        self, question: str, tier: Optional[str] = None, game: Any = None
+    ) -> Dict[str, Any]:
         """Send `question` (plus the screenshot, when appropriate) and reply.
 
         `tier` picks the model level; None means the typed-question level
@@ -194,12 +206,14 @@ class ChatSession:
             )
         try:
             self.pending = question
-            return self._ask_locked(question, tier)
+            return self._ask_locked(question, tier, game)
         finally:
             self.pending = None
             self._ask_lock.release()
 
-    def _ask_locked(self, question: str, tier: Optional[str]) -> Dict[str, Any]:
+    def _ask_locked(
+        self, question: str, tier: Optional[str], game: Any = None
+    ) -> Dict[str, Any]:
         data = self.settings.data
 
         # Build the provider before touching the transcript: a missing API key
@@ -216,7 +230,19 @@ class ChatSession:
         ):
             attach_image = self._image
 
-        self.turns.append(Turn(role="user", text=question, image=attach_image))
+        context = ""
+        if data.get("include_context", True):
+            mode = "Game Mode" if capture_mod._find_gamescope_runtime_dir() else "Desktop Mode"
+            context = context_mod.describe(game, mode)
+        self.turns.append(
+            Turn(
+                role="user",
+                text=question,
+                image=attach_image,
+                context=context,
+                game=context_mod.game_label(game),
+            )
+        )
         wire = self._wire_messages(int(data.get("history_limit", 12)))
 
         try:
@@ -259,6 +285,6 @@ class ChatSession:
             window = [image_turn] + window
 
         return [
-            {"role": turn.role, "text": turn.text, "image": turn.image}
+            {"role": turn.role, "text": turn.wire_text(), "image": turn.image}
             for turn in window
         ]

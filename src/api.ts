@@ -15,6 +15,7 @@ import type {
   LocalStatus,
   PluginSettings,
   Screenshot,
+  GameInfo,
   SettingsPatch,
   Tier,
   Turn,
@@ -59,11 +60,12 @@ const _takeScreenshot = callable<[], Envelope<Screenshot>>("take_screenshot");
 const _captureDiagnostics = callable<[], Envelope<CaptureDiagnostics>>(
   "capture_diagnostics",
 );
-const _ask = callable<[question: string, tier: Tier | null], Envelope<AskResult>>(
-  "ask",
-);
+const _ask = callable<
+  [question: string, tier: Tier | null, game: GameInfo | null],
+  Envelope<AskResult>
+>("ask");
 const _captureAndAsk = callable<
-  [question: string, tier: Tier | null],
+  [question: string, tier: Tier | null, game: GameInfo | null],
   Envelope<AskResult>
 >("capture_and_ask");
 const _getHistory = callable<[], Envelope<HistoryState>>("get_history");
@@ -87,10 +89,12 @@ export const api = {
   resetSettings: () => unwrap(_resetSettings()),
   takeScreenshot: () => unwrap(_takeScreenshot()),
   captureDiagnostics: () => unwrap(_captureDiagnostics()),
-  /** `tier` omitted means the typed-question level from settings. */
-  ask: (question: string, tier?: Tier) => unwrap(_ask(question, tier ?? null)),
-  captureAndAsk: (question: string, tier?: Tier) =>
-    unwrap(_captureAndAsk(question, tier ?? null)),
+  /** `tier` omitted means the typed-question level from settings. `game` is
+   *  the running game, sent as context. */
+  ask: (question: string, tier?: Tier, game?: GameInfo | null) =>
+    unwrap(_ask(question, tier ?? null, game ?? null)),
+  captureAndAsk: (question: string, tier?: Tier, game?: GameInfo | null) =>
+    unwrap(_captureAndAsk(question, tier ?? null, game ?? null)),
   getHistory: () => unwrap(_getHistory()),
   resetChat: () => unwrap(_resetChat()),
   testProvider: (tier?: Tier) => unwrap(_testProvider(tier ?? null)),

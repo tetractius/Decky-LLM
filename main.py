@@ -151,14 +151,16 @@ class Plugin:
     # -- chat -----------------------------------------------------------
 
     @result
-    async def ask(self, question: str, tier: str | None = None) -> Dict[str, Any]:
-        return await off_thread(self.chat.ask, question, tier)
+    async def ask(
+        self, question: str, tier: str | None = None, game: Dict[str, Any] | None = None
+    ) -> Dict[str, Any]:
+        return await off_thread(self.chat.ask, question, tier, game)
 
     @result
     async def capture_and_ask(
-        self, question: str, tier: str | None = None
+        self, question: str, tier: str | None = None, game: Dict[str, Any] | None = None
     ) -> Dict[str, Any]:
-        return await off_thread(self.chat.capture_and_ask, question, tier)
+        return await off_thread(self.chat.capture_and_ask, question, tier, game)
 
     @result
     async def get_history(self) -> Dict[str, Any]:

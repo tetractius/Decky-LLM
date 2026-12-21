@@ -14,6 +14,7 @@ import { FaBolt, FaCamera, FaCommentDots, FaExpand, FaTrash } from "react-icons/
 import { ApiError, api } from "../api";
 import { askInBackground } from "../quick";
 import { CHAT_ROUTE } from "../routes";
+import { runningGame } from "../runningGame";
 import {
   activeModels,
   describeError,
@@ -125,7 +126,7 @@ export function ChatPanel() {
       return;
     }
     void run("ask", async () => {
-      const result = await api.captureAndAsk(preset.question, preset.tier);
+      const result = await api.captureAndAsk(preset.question, preset.tier, runningGame());
       if (result.screenshot) setScreenshot(result.screenshot);
       setFreshCapture(false);
       setLast(result);
@@ -140,7 +141,7 @@ export function ChatPanel() {
         setError("Type a question first.");
         return;
       }
-      const result = await api.ask(asked);
+      const result = await api.ask(asked, undefined, runningGame());
       setLast(result);
       setHistory(result.history);
       setQuestion("");
@@ -182,6 +183,13 @@ export function ChatPanel() {
               </ButtonItem>
             </PanelSectionRow>
           ))}
+          {settings?.include_context && (
+            <PanelSectionRow>
+              <div style={{ fontSize: 12, opacity: 0.85 }}>
+                Game: {runningGame()?.name ?? "none detected"}
+              </div>
+            </PanelSectionRow>
+          )}
           <PanelSectionRow>
             <div style={{ fontSize: 12, opacity: 0.7 }}>
               {closeMenu
