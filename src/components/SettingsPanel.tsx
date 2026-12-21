@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ButtonItem,
+  DialogButton,
   DropdownItem,
   Focusable,
   PanelSection,
@@ -10,26 +11,103 @@ import {
   TextField,
   ToggleField,
 } from "@decky/ui";
-import { FaFlask, FaSave, FaSync, FaUndo } from "react-icons/fa";
+import {
+  FaFlask,
+  FaPlay,
+  FaPlus,
+  FaSave,
+  FaStop,
+  FaSync,
+  FaTimes,
+  FaUndo,
+} from "react-icons/fa";
 
 import { ApiError, api } from "../api";
 import {
+  activeModels,
   describeError,
+  describeLocalStatus,
+  describeTier,
+  localIsBusy,
   looksMasked,
   providerLabel,
+  shortModelName,
+  tierLabel,
   toPositiveInt,
 } from "../lib/format";
-import type {
-  CaptureDiagnostics,
-  CaptureStrategy,
-  PluginSettings,
-  ProviderName,
-  SettingsPatch,
+import {
+  TIERS,
+  type CaptureDiagnostics,
+  type CaptureStrategy,
+  type LocalSettings,
+  type LocalStatus,
+  type OpenAISettings,
+  type PluginSettings,
+  type ProviderName,
+  type QuickQuestion,
+  type SettingsPatch,
+  type Tier,
+  type TierModels,
 } from "../types";
 
-const PROVIDER_OPTIONS = (["anthropic", "openai", "ollama"] as ProviderName[]).map(
-  (data) => ({ data, label: providerLabel(data) }),
-);
+const PROVIDER_OPTIONS = (
+  ["anthropic", "openai", "llamacpp", "ollama"] as ProviderName[]
+).map((data) => ({ data, label: providerLabel(data) }));
+
+/** Current Claude models, cheapest first. A model set by hand in the settings
+ *  file that is not listed here still shows up in the dropdowns. */
+const CLAUDE_MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
+
+const TIER_HINTS: Record<Tier, string> = {
+  fast: "Quick questions use this unless you pick another level.",
+  balanced: "",
+  best: "",
+};
+
+/** Edit which model each level uses. With `choices`, a dropdown per level
+ *  (saved at once); without, a text field per level (saved with the draft). */
+function TierModelsEditor({
+  models,
+  choices,
+  placeholder,
+  onPick,
+  onType,
+}: {
+  models: TierModels;
+  choices?: string[];
+  placeholder?: string;
+  onPick: (models: TierModels) => void;
+  onType: (models: TierModels) => void;
+}) {
+  return (
+    <>
+      {TIERS.map((tier) => (
+        <PanelSectionRow key={tier}>
+          {choices && choices.length > 0 ? (
+            <DropdownItem
+              label={`${tierLabel(tier)} model`}
+              description={TIER_HINTS[tier] || undefined}
+              rgOptions={Array.from(new Set([...choices, models[tier]]))
+                .filter(Boolean)
+                .map((data) => ({ data, label: shortModelName(data) }))}
+              selectedOption={models[tier]}
+              onChange={(option) =>
+                onPick({ ...models, [tier]: option.data as string })
+              }
+            />
+          ) : (
+            <TextField
+              label={`${tierLabel(tier)} model`}
+              description={TIER_HINTS[tier] || placeholder}
+              value={models[tier]}
+              onChange={(e) => onType({ ...models, [tier]: e.target.value })}
+            />
+          )}
+        </PanelSectionRow>
+      ))}
+    </>
+  );
+}
 
 const STRATEGY_OPTIONS: { data: CaptureStrategy; label: string }[] = [
   { data: "auto", label: "Auto (try each in turn)" },
@@ -39,6 +117,9 @@ const STRATEGY_OPTIONS: { data: CaptureStrategy; label: string }[] = [
   { data: "spectacle", label: "Spectacle (KDE)" },
   { data: "import", label: "ImageMagick import (X11)" },
 ];
+
+/** Must match MAX_QUICK_QUESTIONS in py_modules/decky_llm/settings.py. */
+const MAX_QUICK_QUESTIONS = 8;
 
 const EFFORT_OPTIONS = ["low", "medium", "high", "xhigh", "max"].map((data) => ({
   data,
@@ -103,6 +184,8 @@ export function SettingsPanel() {
       ...patch,
       anthropic: { ...draft.anthropic, ...(patch.anthropic ?? {}) },
       openai: { ...draft.openai, ...(patch.openai ?? {}) },
+      llamacpp: { ...draft.llamacpp, ...(patch.llamacpp ?? {}) },
+      local: { ...draft.local, ...(patch.local ?? {}) },
       ollama: { ...draft.ollama, ...(patch.ollama ?? {}) },
       capture: { ...draft.capture, ...(patch.capture ?? {}) },
     } as PluginSettings);
@@ -118,8 +201,13 @@ export function SettingsPanel() {
       system_prompt: draft.system_prompt,
       history_limit: draft.history_limit,
       request_timeout: draft.request_timeout,
+      quick_questions: draft.quick_questions
+        .map((q) => ({ ...q, question: q.question.trim() }))
+        .filter((q) => q.question),
       anthropic: withoutMask(draft.anthropic),
       openai: withoutMask(draft.openai),
+      llamacpp: withoutMask(draft.llamacpp),
+      local: draft.local,
       ollama: withoutMask(draft.ollama),
       capture: draft.capture,
     });
@@ -129,8 +217,18 @@ export function SettingsPanel() {
     setError(null);
     setStatus(null);
     try {
-      const result = await api.testProvider();
-      setStatus(`${result.provider} replied with "${result.reply}" (${result.model}).`);
+      // One request per distinct model, so a typo in any level shows up here
+      // rather than on the first quick question.
+      const models = activeModels(draft);
+      const seen = new Set<string>();
+      const lines: string[] = [];
+      for (const tier of TIERS) {
+        if (seen.has(models[tier])) continue;
+        seen.add(models[tier]);
+        const result = await api.testProvider(tier);
+        lines.push(`${describeTier(tier, result.model || models[tier])}: replied "${result.reply}"`);
+      }
+      setStatus(lines.join("\n"));
     } catch (err) {
       setError(err instanceof ApiError ? describeError(err) : String(err));
     } finally {
@@ -191,25 +289,16 @@ export function SettingsPanel() {
                 onChange={(e) => edit({ anthropic: { api_key: e.target.value } })}
               />
             </PanelSectionRow>
-            <PanelSectionRow>
-              <TextField
-                label="Model"
-                value={draft.anthropic.model}
-                onChange={(e) => edit({ anthropic: { model: e.target.value } })}
-              />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <ToggleField
-                label="Extended thinking"
-                description="Better answers on hard questions, slower and more expensive."
-                checked={draft.anthropic.thinking}
-                onChange={(value) => apply({ anthropic: { thinking: value } })}
-              />
-            </PanelSectionRow>
+            <TierModelsEditor
+              models={draft.anthropic.models}
+              choices={CLAUDE_MODELS}
+              onPick={(models) => apply({ anthropic: { models } })}
+              onType={(models) => edit({ anthropic: { models } })}
+            />
             <PanelSectionRow>
               <DropdownItem
                 label="Effort"
-                description="xhigh and max require extended thinking."
+                description="How hard Claude thinks. low is fastest; raise it for tricky questions."
                 rgOptions={EFFORT_OPTIONS}
                 selectedOption={draft.anthropic.effort}
                 onChange={(option) =>
@@ -224,7 +313,7 @@ export function SettingsPanel() {
             <PanelSectionRow>
               <ToggleField
                 label="Fall back on refusals"
-                description="If the safety classifiers decline, let Anthropic re-serve the request on another model."
+                description="If the safety classifiers decline, let Anthropic re-serve the request on another model. Sonnet and Opus only."
                 checked={draft.anthropic.server_side_fallbacks}
                 onChange={(value) =>
                   apply({ anthropic: { server_side_fallbacks: value } })
@@ -232,11 +321,20 @@ export function SettingsPanel() {
               />
             </PanelSectionRow>
             <PanelSectionRow>
+              <ToggleField
+                label="Request thinking"
+                description="Current Claude models always think; Effort controls how much. Only matters for older models."
+                checked={draft.anthropic.thinking}
+                onChange={(value) => apply({ anthropic: { thinking: value } })}
+              />
+            </PanelSectionRow>
+            <PanelSectionRow>
               <SliderField
                 label="Max reply tokens"
+                description="Includes thinking. Raise it if answers get cut off."
                 value={draft.anthropic.max_tokens}
                 min={256}
-                max={8192}
+                max={16384}
                 step={256}
                 showValue
                 onChange={(value) => edit({ anthropic: { max_tokens: value } })}
@@ -246,47 +344,40 @@ export function SettingsPanel() {
         )}
 
         {provider === "openai" && (
-          <>
-            <PanelSectionRow>
-              <TextField
-                label="API key"
-                description={
-                  settings._configured.openai
-                    ? "A key is stored. Type a new one to replace it."
-                    : "Create one at platform.openai.com."
-                }
-                bIsPassword
-                value={draft.openai.api_key}
-                onChange={(e) => edit({ openai: { api_key: e.target.value } })}
-              />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <TextField
-                label="Model"
-                value={draft.openai.model}
-                onChange={(e) => edit({ openai: { model: e.target.value } })}
-              />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <TextField
-                label="Base URL"
-                description="Change this to use an OpenAI-compatible gateway."
-                value={draft.openai.base_url}
-                onChange={(e) => edit({ openai: { base_url: e.target.value } })}
-              />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <SliderField
-                label="Max reply tokens"
-                value={draft.openai.max_tokens}
-                min={256}
-                max={8192}
-                step={256}
-                showValue
-                onChange={(value) => edit({ openai: { max_tokens: value } })}
-              />
-            </PanelSectionRow>
-          </>
+          <OpenAIStyleFields
+            config={draft.openai}
+            keyDescription={
+              settings._configured.openai
+                ? "A key is stored. Type a new one to replace it."
+                : "Create one at platform.openai.com."
+            }
+            urlLabel="Base URL"
+            urlDescription="Change this to use an OpenAI-compatible gateway."
+            modelPlaceholder="Must accept images, e.g. gpt-5-mini."
+            onEdit={(patch) => edit({ openai: patch })}
+            onApply={(patch) => apply({ openai: patch })}
+          />
+        )}
+
+        {provider === "llamacpp" && (
+          <OpenAIStyleFields
+            config={draft.llamacpp}
+            keyDescription="Only if llama-server was started with --api-key."
+            urlLabel="Server URL"
+            urlDescription="llama-server, reachable from the handheld, e.g. http://192.168.1.10:8080"
+            modelPlaceholder="Leave empty to use whatever llama-server loaded."
+            onEdit={(patch) => edit({ llamacpp: patch })}
+            onApply={(patch) => apply({ llamacpp: patch })}
+            urlFirst
+          />
+        )}
+
+        {provider === "local" && (
+          <LocalModelFields
+            local={draft.local}
+            onPick={(model) => apply({ local: { model } })}
+            onEdit={(patch) => edit({ local: patch })}
+          />
         )}
 
         {provider === "ollama" && (
@@ -299,30 +390,19 @@ export function SettingsPanel() {
                 onChange={(e) => edit({ ollama: { base_url: e.target.value } })}
               />
             </PanelSectionRow>
-            <PanelSectionRow>
-              <TextField
-                label="Model"
-                description="Needs vision support, e.g. llama3.2-vision or qwen2.5vl."
-                value={draft.ollama.model}
-                onChange={(e) => edit({ ollama: { model: e.target.value } })}
-              />
-            </PanelSectionRow>
-            {ollamaModels.length > 0 && (
-              <PanelSectionRow>
-                <DropdownItem
-                  label="Pulled models"
-                  rgOptions={ollamaModels.map((data) => ({ data, label: data }))}
-                  selectedOption={draft.ollama.model}
-                  onChange={(option) =>
-                    apply({ ollama: { model: option.data as string } })
-                  }
-                />
-              </PanelSectionRow>
-            )}
+            <TierModelsEditor
+              models={draft.ollama.models}
+              choices={ollamaModels}
+              placeholder="A vision model, e.g. llama3.2-vision or qwen2.5vl."
+              onPick={(models) => apply({ ollama: { models } })}
+              onType={(models) => edit({ ollama: { models } })}
+            />
             <PanelSectionRow>
               <ButtonItem layout="below" disabled={busy} onClick={refreshOllama}>
                 <FaSync style={{ marginRight: 8 }} />
-                List models on the server
+                {ollamaModels.length > 0
+                  ? "Refresh models from the server"
+                  : "Pick from the server's models"}
               </ButtonItem>
             </PanelSectionRow>
           </>
@@ -399,6 +479,59 @@ export function SettingsPanel() {
         )}
       </PanelSection>
 
+      <PanelSection title="Quick questions">
+        <PanelSectionRow>
+          <ToggleField
+            label="Close menu to capture"
+            description="Keeps the menu out of the screenshot; the answer arrives as a notification. Turn off to stay in the menu and read the answer there."
+            checked={draft.quick_close_menu}
+            onChange={(value) => apply({ quick_close_menu: value })}
+          />
+        </PanelSectionRow>
+        {draft.quick_questions.map((preset, index) => (
+          <QuickQuestionRow
+            key={index}
+            index={index}
+            preset={preset}
+            models={activeModels(draft)}
+            onChange={(next) => {
+              const list = [...draft.quick_questions];
+              list[index] = next;
+              edit({ quick_questions: list });
+            }}
+            onRemove={() =>
+              edit({
+                quick_questions: draft.quick_questions.filter((_, i) => i !== index),
+              })
+            }
+          />
+        ))}
+        {draft.quick_questions.length < MAX_QUICK_QUESTIONS && (
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              onClick={() =>
+                edit({
+                  quick_questions: [
+                    ...draft.quick_questions,
+                    { question: "", tier: "fast" },
+                  ],
+                })
+              }
+            >
+              <FaPlus style={{ marginRight: 8 }} />
+              Add a quick question
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
+        <PanelSectionRow>
+          <ButtonItem layout="below" disabled={busy} onClick={saveDraft}>
+            <FaSave style={{ marginRight: 8 }} />
+            Save quick questions
+          </ButtonItem>
+        </PanelSectionRow>
+      </PanelSection>
+
       <PanelSection title="Conversation">
         <PanelSectionRow>
           <TextField
@@ -473,6 +606,241 @@ export function SettingsPanel() {
           </ButtonItem>
         </PanelSectionRow>
       </PanelSection>
+    </>
+  );
+}
+
+/** Fields shared by OpenAI and llama.cpp: both speak chat completions. */
+function OpenAIStyleFields({
+  config,
+  keyDescription,
+  urlLabel,
+  urlDescription,
+  modelPlaceholder,
+  onEdit,
+  onApply,
+  urlFirst = false,
+}: {
+  config: OpenAISettings;
+  keyDescription: string;
+  urlLabel: string;
+  urlDescription: string;
+  modelPlaceholder: string;
+  onEdit: (patch: Partial<OpenAISettings>) => void;
+  onApply: (patch: Partial<OpenAISettings>) => void;
+  urlFirst?: boolean;
+}) {
+  const url = (
+    <PanelSectionRow>
+      <TextField
+        label={urlLabel}
+        description={urlDescription}
+        value={config.base_url}
+        onChange={(e) => onEdit({ base_url: e.target.value })}
+      />
+    </PanelSectionRow>
+  );
+  return (
+    <>
+      {urlFirst && url}
+      <PanelSectionRow>
+        <TextField
+          label="API key"
+          description={keyDescription}
+          bIsPassword
+          value={config.api_key}
+          onChange={(e) => onEdit({ api_key: e.target.value })}
+        />
+      </PanelSectionRow>
+      <TierModelsEditor
+        models={config.models}
+        placeholder={modelPlaceholder}
+        onPick={(models) => onApply({ models })}
+        onType={(models) => onEdit({ models })}
+      />
+      {!urlFirst && url}
+      <PanelSectionRow>
+        <SliderField
+          label="Max reply tokens"
+          value={config.max_tokens}
+          min={256}
+          max={16384}
+          step={256}
+          showValue
+          onChange={(value) => onEdit({ max_tokens: value })}
+        />
+      </PanelSectionRow>
+    </>
+  );
+}
+
+/** One quick question: its text, which model level answers it, and remove. */
+function QuickQuestionRow({
+  index,
+  preset,
+  models,
+  onChange,
+  onRemove,
+}: {
+  index: number;
+  preset: QuickQuestion;
+  models: TierModels;
+  onChange: (next: QuickQuestion) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <>
+      <PanelSectionRow>
+        <TextField
+          label={`Question ${index + 1}`}
+          value={preset.question}
+          onChange={(e) => onChange({ ...preset, question: e.target.value })}
+        />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <Focusable style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+          <div style={{ flex: 1 }}>
+            <DropdownItem
+              label="Answered by"
+              rgOptions={TIERS.map((tier) => ({
+                data: tier,
+                label: describeTier(tier, models[tier]),
+              }))}
+              selectedOption={preset.tier}
+              onChange={(option) => onChange({ ...preset, tier: option.data as Tier })}
+            />
+          </div>
+          <DialogButton
+            style={{ minWidth: 0, width: 40, padding: 0, marginBottom: 8 }}
+            onClick={onRemove}
+          >
+            <FaTimes />
+          </DialogButton>
+        </Focusable>
+      </PanelSectionRow>
+    </>
+  );
+}
+
+/** The on-device model: pick from models that suit a handheld, start or stop
+ *  the container, and watch a first-time download. */
+function LocalModelFields({
+  local,
+  onPick,
+  onEdit,
+}: {
+  local: LocalSettings;
+  onPick: (model: string) => Promise<void> | void;
+  onEdit: (patch: Partial<LocalSettings>) => void;
+}) {
+  const [status, setStatus] = useState<LocalStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [acting, setActing] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await api.localStatus());
+      setError(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? describeError(err) : String(err));
+    }
+  }, []);
+
+  // Poll while the state moves on by itself (download, load), and after the
+  // model choice changes.
+  useEffect(() => {
+    void refresh();
+  }, [refresh, local.model]);
+  useEffect(() => {
+    if (!status || !localIsBusy(status.phase)) return;
+    const timer = setTimeout(() => void refresh(), 2000);
+    return () => clearTimeout(timer);
+  }, [status, refresh]);
+
+  const act = async (work: () => Promise<LocalStatus>) => {
+    setActing(true);
+    try {
+      setStatus(await work());
+      setError(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? describeError(err) : String(err));
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const catalog = status?.catalog ?? [];
+  const selected = catalog.find((m) => m.id === local.model);
+  const phase = status?.phase;
+  const running = phase !== undefined && !["stopped", "error", "unavailable"].includes(phase);
+
+  return (
+    <>
+      <PanelSectionRow>
+        <DropdownItem
+          label="Model"
+          description={selected?.notes}
+          rgOptions={catalog.map((m) => ({
+            data: m.id,
+            label: `${m.label} · ~${m.approxGb.toFixed(1)} GB${m.recommended ? " · recommended" : ""}`,
+          }))}
+          selectedOption={local.model}
+          onChange={(option) => void onPick(option.data as string)}
+        />
+      </PanelSectionRow>
+
+      {status && (
+        <PanelSectionRow>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+            {localIsBusy(status.phase) && <Spinner style={{ height: 16, flexShrink: 0 }} />}
+            <span style={{ color: status.phase === "ready" ? "#8fd18f" : undefined }}>
+              {describeLocalStatus(status)}
+            </span>
+          </div>
+        </PanelSectionRow>
+      )}
+      {(status?.detail || error) && (
+        <PanelSectionRow>
+          <div style={{ fontSize: 11, opacity: 0.8, whiteSpace: "pre-wrap", color: phase === "error" || error ? "#ff8080" : undefined }}>
+            {error ?? status?.detail}
+          </div>
+        </PanelSectionRow>
+      )}
+
+      {phase !== "unavailable" && (
+        <PanelSectionRow>
+          <ButtonItem
+            layout="below"
+            disabled={acting || !status}
+            onClick={() => void act(running ? api.localStop : api.localStart)}
+          >
+            {running ? <FaStop style={{ marginRight: 8 }} /> : <FaPlay style={{ marginRight: 8 }} />}
+            {running ? "Stop (frees memory)" : `Start ${selected?.label ?? "model"}`}
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+
+      <PanelSectionRow>
+        <div style={{ fontSize: 12, opacity: 0.7, lineHeight: 1.4 }}>
+          Runs on this handheld in a container (podman). The first start
+          downloads llama.cpp and the model, which takes a while; after that it
+          starts in seconds. The game slows down while it answers; stop it when
+          you are done to free memory. For quicker answers, lower Capture →
+          Longest edge to 896.
+        </div>
+      </PanelSectionRow>
+
+      <PanelSectionRow>
+        <SliderField
+          label="Max reply tokens"
+          value={local.max_tokens}
+          min={256}
+          max={4096}
+          step={256}
+          showValue
+          onChange={(value) => onEdit({ max_tokens: value })}
+        />
+      </PanelSectionRow>
     </>
   );
 }

@@ -9,30 +9,64 @@ directly if you prefer — restart the loader afterwards
 > mode `0600` inside a `0700` directory. Do not commit it, and do not paste it
 > into a bug report.
 
+## Model levels
+
+Every provider maps three **levels** to models: `fast`, `balanced`, `best`.
+Quick questions each name a level; typed questions use `chat_tier`. Switching
+provider keeps the levels, so a quick question set to `fast` means Haiku on
+Claude and your small local model on Ollama.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `chat_tier` | `best` | Level for typed questions and follow-ups. Also the **Model** dropdown next to **Ask**. |
+| `<provider>.models` | per provider, below | `{"fast": "...", "balanced": "...", "best": "..."}`. The same model on all three is fine. |
+
+A conversation can mix levels: a quick question answered by Haiku, then a
+typed follow-up answered by Opus. Only the text of earlier answers is resent,
+so this works across models and even across providers.
+
+**Test provider** in Settings sends one tiny request to every distinct model on
+the three levels, so a typo in any of them shows up there rather than on your
+first quick question.
+
+## Quick questions
+
+| Setting | Default | Notes |
+|---|---|---|
+| `quick_questions` | 4 presets on `fast` | A list of `{"question": "...", "tier": "fast" \| "balanced" \| "best"}`, up to 8. Each is a button in the panel; a press captures the current frame and asks that question on that level. An empty list hides the section. |
+| `quick_close_menu` | `on` | Close the menu before capturing, so the screenshot shows the game rather than the menu. The answer arrives as a notification; tap it to open the full chat. Turn off to stay in the menu and read the answer there. |
+
+Edit them in **Settings → Quick questions**: change the text, pick **Answered
+by**, add or remove rows, then **Save quick questions**.
+
+A quick question continues the current conversation, with the fresh
+screenshot attached. Use **New conversation** when you switch games.
+
 ## Provider
 
 ### `provider`
 
-`anthropic` | `openai` | `ollama`. Which service questions go to. Each provider
-keeps its own key and model, so you can switch back and forth without
-re-entering anything.
+`anthropic` | `openai` | `llamacpp` | `local` | `ollama`. Which service questions go to.
+Each provider keeps its own key, URL and models, so you can switch back and
+forth without re-entering anything.
 
 ### Anthropic
 
 | Setting | Default | Notes |
 |---|---|---|
 | `api_key` | *(empty)* | From <https://console.anthropic.com>. Also read from `ANTHROPIC_API_KEY` if unset. |
-| `model` | `claude-opus-5` | Use the exact model ID. Do not append a date suffix. |
-| `max_tokens` | `1024` | Caps the reply. With thinking on, this caps thinking **and** reply together — raise it if answers get cut off. |
-| `thinking` | `off` | Off gives faster, cheaper answers, which is usually what you want mid-game. Turn it on for genuinely hard questions. |
-| `effort` | `low` | `low` · `medium` · `high` · `xhigh` · `max`. |
-| `server_side_fallbacks` | `on` | See below. |
+| `models` | Haiku 5.5 / Sonnet 5.5 / Opus 5.5 | `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` on Fast / Balanced / Best. Use exact model IDs, no date suffix. |
+| `max_tokens` | `4096` | Caps thinking **and** reply together. Claude Opus 5.5 always thinks, so leave headroom — if you see "ran out of tokens", raise this or lower `effort`. |
+| `thinking` | `off` | Sends `thinking: {type: "adaptive"}` explicitly. Claude Opus 5.5 thinks either way; this only changes older models (Opus 4.8 / 4.7) that don't think unless asked. |
+| `effort` | `low` | `low` · `medium` · `high` · `xhigh` · `max`. The main speed/quality dial. `low` suits mid-game questions; try `medium` for harder ones. |
+| `server_side_fallbacks` | `on` | See below. Never sent for Haiku, which has no server-side fallback. |
 | `base_url` | `https://api.anthropic.com` | Change only for a proxy. |
 
-**`thinking` and `effort` interact.** Claude Opus 5 rejects `xhigh` and `max`
-effort while thinking is disabled — the plugin catches that combination when you
-save rather than letting you discover it as a failed question. Either turn
-thinking on, or keep effort at `high` or below.
+**Effort, not the thinking toggle, controls speed.** Claude Opus 5.5 rejects
+`thinking: {type: "disabled"}` outright, so the plugin never sends it: with the
+toggle off it simply leaves the field out. The API's own default effort on
+Opus 5.5 is `medium`; the plugin always sends the configured value (`low` by
+default) so answers come back quickly.
 
 **`server_side_fallbacks`** asks the API to re-serve a request on another model
 if its safety classifiers decline it, instead of handing back a refusal. This
@@ -46,30 +80,80 @@ Turn it off if you would rather see refusals.
 | Setting | Default | Notes |
 |---|---|---|
 | `api_key` | *(empty)* | Also read from `OPENAI_API_KEY` if unset. |
-| `model` | `gpt-4o` | Must be a vision-capable model. |
+| `models` | `gpt-5-mini` on every level | Must accept images. Put a larger model on `balanced` / `best` if you want one — check OpenAI's models page for current names. |
 | `base_url` | `https://api.openai.com` | Point at any OpenAI-compatible gateway. |
-| `max_tokens` | `1024` | |
+| `max_tokens` | `4096` | |
 
 Newer OpenAI models replaced `max_tokens` with `max_completion_tokens`. The
 plugin sends the old name, and if the API objects, retries with the new one —
 you do not need to configure this.
+
+### llama.cpp
+
+`llama-server` speaks the OpenAI chat-completions API, so this uses the same
+request format as OpenAI.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `base_url` | `http://localhost:8080` | Must be reachable **from the handheld**. |
+| `models` | *(empty)* on every level | Leave empty: llama-server answers with the model it loaded. Set names only if it serves several (router mode). |
+| `api_key` | *(empty)* | Only if llama-server was started with `--api-key`. |
+| `max_tokens` | `2048` | |
+
+Start it with a vision model **and its projector**, listening on the network:
+
+```bash
+llama-server -m model.gguf --mmproj mmproj.gguf --host 0.0.0.0 --port 8080
+```
+
+Without `--mmproj` the server accepts text but cannot see the screenshot.
+
+### On this device (`local`)
+
+The plugin runs llama.cpp in a rootless podman container on the handheld and
+talks to it on `127.0.0.1`. One model serves all three levels.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `model` | `gemma-4-e4b` | One of `gemma-4-e4b`, `gemma-4-e2b`, `gemma-3-4b`, `qwen2.5-vl-3b`, `qwen2.5-vl-7b`. The Settings dropdown shows sizes and what each is good for. |
+| `port` | `8181` | Loopback port the container publishes on. Change only if something else uses it. |
+| `image` | `ghcr.io/ggml-org/llama.cpp:server-vulkan` | llama.cpp's Vulkan server build. |
+| `context` | `8192` | Context size passed to llama-server (`--ctx-size`). Higher uses more memory. |
+| `max_tokens` | `1024` | |
+
+**Lifecycle.** **Start** in Settings (or any question) starts the container.
+The first start pulls the image and downloads the model plus its vision
+projector (`-hf`), which can take a while; the status line shows progress.
+Asking during that first download returns a message with the progress instead
+of waiting. Later starts take seconds; a question waits up to ~45 s for the
+model to load. **Stop** removes the container and frees its memory; downloads
+stay cached in `~/homebrew/data/decky-llm/models` until you uninstall.
+
+**When it will not start**, the status line shows the reason and the end of
+the container's log. Common causes: podman missing (SteamOS before 3.5), no
+network on first start, or the GPU device not reachable from a rootless
+container — `podman run --rm --device /dev/dri --group-add keep-groups
+ghcr.io/ggml-org/llama.cpp:server-vulkan --list-devices` in Desktop Mode shows
+whether llama.cpp can see the GPU.
 
 ### Ollama
 
 | Setting | Default | Notes |
 |---|---|---|
 | `base_url` | `http://localhost:11434` | Must be reachable **from the handheld**. |
-| `model` | `llama3.2-vision` | Must be a vision model. `llava` and `qwen2.5vl` also work. |
+| `models` | `llama3.2-vision` on every level | Must be vision models. `qwen2.5vl` and `gemma3` also work. A small model on `fast` and a bigger one on `best` is a good split. |
 | `api_key` | *(empty)* | Only if the server sits behind an authenticating proxy. |
-| `max_tokens` | `1024` | Sent as `options.num_predict`. |
+| `max_tokens` | `2048` | Sent as `options.num_predict`. |
 
-`localhost` means the handheld itself. If Ollama runs on your desktop, use that
-machine's LAN address — and start Ollama with `OLLAMA_HOST=0.0.0.0` so it
-listens on more than the loopback interface.
+`localhost` means the handheld itself. If Ollama runs on another machine, use
+that machine's LAN address — and start Ollama with `OLLAMA_HOST=0.0.0.0` so it
+listens on more than the loopback interface. The same goes for llama.cpp's
+`--host 0.0.0.0`.
 
-**List models on the server** in Settings queries `/api/tags`, which doubles as
-a connectivity check: an empty list usually means the URL is wrong or the server
-is not reachable from the device.
+**Pick from the server's models** in Settings queries `/api/tags` and turns the
+three level fields into dropdowns of what the server has pulled. It doubles as
+a connectivity check: nothing appearing usually means the URL is wrong or the
+server is not reachable from the device.
 
 ## Capture
 
@@ -159,8 +243,9 @@ the image across turns.
 
 **`system_prompt`** defaults to a short instruction that tells the model it is
 talking to someone mid-game on a small screen, to answer briefly, and not to
-emit internal XML tags. That last clause matters when Anthropic thinking is
-disabled — it keeps stray `<thinking>` markup out of the reply. Keep it if you
+emit internal XML tags. That last clause dates from when thinking could be
+disabled and keeps stray `<thinking>` markup out of the reply on older models
+that still run without thinking. Keep it if you
 edit the prompt.
 
 ## Resetting

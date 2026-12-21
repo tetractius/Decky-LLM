@@ -1,4 +1,4 @@
-import { formatTime } from "../lib/format";
+import { formatTime, shortModelName } from "../lib/format";
 import type { Turn } from "../types";
 
 interface Props {
@@ -47,6 +47,7 @@ export function Transcript({ turns, compact = false }: Props) {
               }}
             >
               {mine ? "You" : "Assistant"}
+              {!mine && turn.model ? ` · ${shortModelName(turn.model)}` : ""}
               {turn.hasImage ? " · screenshot attached" : ""}
               {turn.createdAt ? ` · ${formatTime(turn.createdAt)}` : ""}
             </div>

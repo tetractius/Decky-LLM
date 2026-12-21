@@ -32,13 +32,17 @@ request monkeypatches the transport.
 | `test_settings.py` | Default merging across upgrades, corrupt-file recovery, file permissions, secret masking and the masked round-trip, validation rules |
 | `test_providers.py` | Request shape per provider, response parsing, refusal handling, HTTP status → message mapping, the two retry quirks |
 | `test_capture.py` | Strategy ordering and fallback, pinned-strategy behaviour, session-environment discovery, graceful degradation with no converter |
-| `test_chat.py` | Turn bookkeeping, image attachment rules, history windowing, and that base64 never reaches the frontend view |
+| `test_chat.py` | Turn bookkeeping, image attachment rules (including recaptures mid-conversation), history windowing, model levels, one question at a time, and that base64 never reaches the frontend view |
+| `test_local_llm.py` | The on-device model manager with podman faked: the exact `podman run` command (loopback-only port, GPU, cache), every status phase, telling a first download from a quick start, start/stop, `ensure_ready` waiting vs explaining, and the provider end to end |
+| `test_install.py` | Runs `install.sh` for real against a fake Decky home: download and pinned versions, local ZIPs, refusing a ZIP that is not the plugin, provider setup (file mode `0600`, existing settings kept, the key never on a command line), uninstall and `--purge` |
 
 Some of these are guarding specific, non-obvious decisions rather than
 mechanics:
 
-- `test_never_sends_sampling_parameters` — Claude Opus 5 answers `temperature`
-  with a 400. Easy to reintroduce by copying an older example.
+- `test_never_sends_sampling_parameters` — the Claude 4.7+ family answers
+  `temperature` with a 400. Easy to reintroduce by copying an older example.
+- `test_never_sends_disabled_thinking_at_any_effort` — Claude Opus 5.5 answers
+  `thinking: {type: "disabled"}` with a 400, at every effort level.
 - `test_sending_the_mask_back_does_not_wipe_the_key` — the UI hands back the
   masked value whenever any unrelated field is edited.
 - `test_a_failed_request_does_not_leave_a_dangling_user_turn` — otherwise
@@ -96,6 +100,20 @@ layout — it is the part CI cannot reach.
 10. Close the menu. Confirm the game is responsive and never lost focus.
 11. Reopen the panel. Confirm the conversation is still there — state lives in
     the backend, so this must survive the panel unmounting.
+12. Tap a **quick question**. Expect the menu to close, then a notification
+    with the start of the answer within a few seconds. Tap the notification:
+    the full chat opens with the whole answer.
+13. Reopen the panel and check the thumbnail from step 12 shows the game with
+    **no menu over it**. If the menu still appears, raise
+    `MENU_CLOSE_DELAY_MS` in `src/quick.ts`.
+14. Tap a quick question and immediately reopen the menu. Expect an
+    **Answering** row with a spinner, replaced by the answer when it lands.
+15. In the same conversation, **Capture again** on a different frame and ask a
+    follow-up. Expect the answer to be about the *new* frame.
+16. **On this device**: Settings → Provider → On this device → **Start**.
+    Expect the status to go through downloading (with GB counting up), loading,
+    then **Ready**. Ask a quick question; note the answer time and the FPS dip.
+    **Stop** and confirm memory is freed.
 
 Also worth checking once per release:
 

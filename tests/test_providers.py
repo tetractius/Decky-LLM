@@ -10,6 +10,7 @@ from decky_llm import providers
 from decky_llm.errors import ConfigError, ProviderError, RefusalError
 from decky_llm.providers import (
     AnthropicProvider,
+    LlamaCppProvider,
     OllamaProvider,
     OpenAIProvider,
     build_provider,
@@ -27,8 +28,8 @@ class TestAnthropicRequest:
         config = {
             "api_key": "sk-ant-test",
             "base_url": "https://api.anthropic.com",
-            "model": "claude-opus-5",
-            "max_tokens": 1024,
+            "model": "claude-opus-5-5",
+            "max_tokens": 4096,
             "thinking": False,
             "effort": "low",
             "server_side_fallbacks": True,
@@ -57,19 +58,51 @@ class TestAnthropicRequest:
         assert content[1]["type"] == "text"
 
     def test_text_only_turn_has_no_image_block(self):
-        request = AnthropicProvider({"api_key": "k"}).build("SYSTEM", user())
+        request = AnthropicProvider({"api_key": "k", "model": "claude-opus-5-5"}).build("SYSTEM", user())
         content = request["payload"]["messages"][0]["content"]
         assert [block["type"] for block in content] == ["text"]
 
     def test_never_sends_sampling_parameters(self):
-        # Claude Opus 5 rejects temperature / top_p / top_k with a 400.
+        # The 4.7+ family rejects temperature / top_p / top_k with a 400.
         payload = self.make()["payload"]
         assert "temperature" not in payload
         assert "top_p" not in payload
         assert "top_k" not in payload
 
-    def test_thinking_off_by_default_for_latency(self):
-        assert self.make()["payload"]["thinking"] == {"type": "disabled"}
+    def test_thinking_off_omits_the_field_rather_than_disabling(self):
+        # Claude Opus 5.5 answers `{"type": "disabled"}` with a 400 at every
+        # effort level, so "off" must mean "leave it out".
+        assert "thinking" not in self.make()["payload"]
+
+    def test_never_sends_disabled_thinking_at_any_effort(self):
+        for effort in ("low", "medium", "high", "xhigh", "max"):
+            for thinking in (False, True):
+                payload = self.make(thinking=thinking, effort=effort)["payload"]
+                assert payload.get("thinking", {}).get("type") != "disabled"
+
+    def test_effort_defaults_to_low(self):
+        request = AnthropicProvider({"api_key": "k", "model": "claude-opus-5-5"}).build(
+            "SYSTEM", user()
+        )
+        assert request["payload"]["output_config"] == {"effort": "low"}
+
+    def test_a_level_with_no_model_is_a_readable_config_error(self):
+        with pytest.raises(ConfigError, match="Fast level"):
+            AnthropicProvider({"api_key": "k", "model": "", "tier": "fast"}).build(
+                "SYSTEM", user()
+            )
+
+    def test_haiku_gets_no_fallback_request(self):
+        # Claude Haiku has no server-side fallback; asking for one would only
+        # earn a 400 and a retry.
+        request = self.make(model="claude-haiku-5-5", server_side_fallbacks=True)
+        assert "fallbacks" not in request["payload"]
+        assert "anthropic-beta" not in request["headers"]
+
+    @pytest.mark.parametrize("model", ["claude-sonnet-5-5", "claude-opus-5-5"])
+    def test_sonnet_and_opus_keep_the_fallback(self, model):
+        request = self.make(model=model, server_side_fallbacks=True)
+        assert request["payload"]["fallbacks"] == "default"
 
     def test_thinking_on_uses_adaptive(self):
         assert self.make(thinking=True)["payload"]["thinking"] == {"type": "adaptive"}
@@ -99,7 +132,7 @@ class TestAnthropicResponse:
     def test_joins_text_blocks(self):
         reply = AnthropicProvider({}).parse(
             {
-                "model": "claude-opus-5",
+                "model": "claude-opus-5-5",
                 "stop_reason": "end_turn",
                 "content": [
                     {"type": "text", "text": "That is "},
@@ -109,7 +142,7 @@ class TestAnthropicResponse:
             }
         )
         assert reply.text == "That is Malenia."
-        assert reply.model == "claude-opus-5"
+        assert reply.model == "claude-opus-5-5"
         assert reply.usage["output_tokens"] == 12
 
     def test_ignores_non_text_blocks(self):
@@ -122,6 +155,27 @@ class TestAnthropicResponse:
             }
         )
         assert reply.text == "Answer."
+
+    def test_thinking_that_eats_the_whole_budget_is_a_readable_error(self):
+        # Thinking counts toward max_tokens; if it uses all of it there is no
+        # text block at all, and a blank reply would look like a bug.
+        with pytest.raises(ProviderError, match="ran out of tokens"):
+            AnthropicProvider({}).parse(
+                {
+                    "stop_reason": "max_tokens",
+                    "content": [{"type": "thinking", "thinking": ""}],
+                }
+            )
+
+    def test_truncated_reply_with_some_text_is_still_returned(self):
+        reply = AnthropicProvider({}).parse(
+            {
+                "stop_reason": "max_tokens",
+                "content": [{"type": "text", "text": "Partial answ"}],
+            }
+        )
+        assert reply.text == "Partial answ"
+        assert reply.stop_reason == "max_tokens"
 
     def test_refusal_raises_before_content_is_read(self):
         # On a refusal `content` is empty, so anything that indexed it would
@@ -158,7 +212,7 @@ class TestOpenAI:
         assert image["image_url"]["url"] == "data:image/jpeg;base64,QkFTRTY0"
 
     def test_text_only_turn_uses_a_plain_string(self):
-        request = OpenAIProvider({"api_key": "k"}).build("SYSTEM", user("hi"))
+        request = OpenAIProvider({"api_key": "k", "model": "gpt-5-mini"}).build("SYSTEM", user("hi"))
         assert request["payload"]["messages"][1]["content"] == "hi"
 
     def test_parses_the_first_choice(self):
@@ -177,6 +231,39 @@ class TestOpenAI:
     def test_empty_choices_is_an_error_not_an_empty_answer(self):
         with pytest.raises(ProviderError):
             OpenAIProvider({}).parse({"choices": []})
+
+
+class TestLlamaCpp:
+    def make(self, **overrides):
+        config = {"base_url": "http://192.168.1.20:8080", "model": ""}
+        config.update(overrides)
+        return LlamaCppProvider(config).build("SYSTEM", user(image=IMAGE))
+
+    def test_speaks_openai_chat_completions(self):
+        request = self.make()
+        assert request["url"] == "http://192.168.1.20:8080/v1/chat/completions"
+        content = request["payload"]["messages"][1]["content"]
+        assert content[1]["image_url"]["url"] == "data:image/jpeg;base64,QkFTRTY0"
+
+    def test_needs_no_key_and_sends_none(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-should-not-leak")
+        request = self.make()
+        assert "authorization" not in request["headers"]
+
+    def test_a_key_is_sent_when_set(self):
+        request = self.make(api_key="local-secret")
+        assert request["headers"]["authorization"] == "Bearer local-secret"
+
+    def test_model_is_optional(self):
+        assert "model" not in self.make()["payload"]
+        assert self.make(model="qwen-vl")["payload"]["model"] == "qwen-vl"
+
+    def test_needs_a_server_url(self):
+        with pytest.raises(ConfigError, match="server URL"):
+            self.make(base_url="")
+
+    def test_is_registered(self):
+        assert isinstance(build_provider({"provider": "llamacpp"}), LlamaCppProvider)
 
 
 class TestOllama:
@@ -263,7 +350,7 @@ class TestCompleteRetries:
         monkeypatch.setattr(providers, "post_json", fake_post)
 
         reply = AnthropicProvider(
-            {"api_key": "k", "server_side_fallbacks": True}
+            {"api_key": "k", "model": "claude-opus-5-5", "server_side_fallbacks": True}
         ).complete("SYSTEM", user())
 
         assert reply.text == "ok"
@@ -282,7 +369,9 @@ class TestCompleteRetries:
         monkeypatch.setattr(providers, "post_json", fake_post)
 
         with pytest.raises(ProviderError):
-            AnthropicProvider({"api_key": "k"}).complete("SYSTEM", user())
+            AnthropicProvider({"api_key": "k", "model": "claude-opus-5-5"}).complete(
+                "SYSTEM", user()
+            )
         assert len(calls) == 1
 
     def test_openai_switches_to_max_completion_tokens_when_told_to(self, monkeypatch):
@@ -301,7 +390,9 @@ class TestCompleteRetries:
 
         monkeypatch.setattr(providers, "post_json", fake_post)
 
-        reply = OpenAIProvider({"api_key": "k"}).complete("SYSTEM", user())
+        reply = OpenAIProvider({"api_key": "k", "model": "gpt-5-mini"}).complete(
+            "SYSTEM", user()
+        )
 
         assert reply.text == "ok"
         assert calls[1]["max_completion_tokens"] == 1024

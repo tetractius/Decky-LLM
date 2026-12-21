@@ -54,10 +54,22 @@ gh release create v0.1.0 decky-llm.zip \
   --notes "First release. Screenshot your game and ask Claude, OpenAI, or Ollama about it."
 ```
 
-### Automating it
+### Automated
 
-To attach the ZIP automatically on every tag, add
-`.github/workflows/release.yml`:
+`.github/workflows/release.yml` does this on every `v*` tag: it runs the tests,
+checks the tag matches `package.json`'s version, builds the ZIP and attaches it
+to a new release. The installer (`install.sh`) and **Install Plugin from URL**
+both fetch `releases/latest/download/decky-llm.zip`, so a release is live for
+everyone the moment the workflow finishes. In practice:
+
+```bash
+$EDITOR package.json          # bump "version" to 0.2.0
+git commit -am "Release v0.2.0"
+git tag -a v0.2.0 -m "v0.2.0"
+git push origin main --tags
+```
+
+For reference, the workflow is essentially:
 
 ```yaml
 name: Release

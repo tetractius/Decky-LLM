@@ -125,19 +125,52 @@ one and hoping.
 logic is testable without any of them actually running — see
 `tests/test_capture.py::TestStrategySelection`.
 
+### Model levels
+
+Providers never read a model name from settings themselves.
+`Settings.provider_config(tier=...)` picks the active provider's section and
+resolves `models[tier]` into a single `model` key, defaulting the tier to
+`chat_tier`. `ChatSession.ask(question, tier)` passes the level through; quick
+questions carry their own, typed questions pass none. Adapters then only ever
+see `config["model"]` — `Provider.model()` turns an empty one into a readable
+"no model set for the Fast level" error, except for llama.cpp, where an empty
+model is valid and simply omitted.
+
+The transcript records which model wrote each answer (`Turn.model`), and only
+answer *text* is resent, so one conversation can move between levels — or
+providers — freely.
+
+### The on-device model
+
+`local_llm.py` owns one rootless podman container running llama.cpp's Vulkan
+server, published on `127.0.0.1` only. `LocalProvider` is the llama.cpp
+adapter pointed at that port, plus one step before each request:
+`ensure_ready()`, which starts the container if needed and waits through a
+short load, but answers a first-time download with its progress instead of
+blocking a question for minutes. Long work (image pull, `podman run`) happens
+on a background thread; the Settings panel polls `local_status` while the
+phase is moving. Download progress comes from the size of this model's files
+in the cache folder, which is also how a cached model's quick start is told
+apart from a real download. Every podman call and the health probe are
+injected, so `tests/test_local_llm.py` covers all of it without a container.
+
 ### Anthropic request specifics
 
 Two details in `providers.py` are not obvious and will bite anyone editing it:
 
-- **No `temperature`, `top_p`, or `top_k`.** Claude Opus 5 and the 4.7+ family
-  reject sampling parameters with a 400. There is a test asserting they stay
-  absent.
-- **Thinking is off by default, and that is a deliberate choice.** Thinking is
-  *on* by default on Opus 5, and `max_tokens` caps thinking plus reply together
-  — so leaving it on with a small `max_tokens` truncates answers. For a
-  mid-game question, latency matters more than depth. The default system prompt
-  includes "do not include internal or system XML tags", which is the documented
-  mitigation for tag leakage when thinking is disabled.
+- **No `temperature`, `top_p`, or `top_k`.** The Claude 4.7+ family rejects
+  sampling parameters with a 400. There is a test asserting they stay absent.
+- **Never `thinking: {type: "disabled"}`.** Claude Opus 5.5 (the default
+  model) always thinks and answers `disabled` with a 400 at every effort level.
+  With the thinking toggle off the plugin omits the field; with it on it sends
+  `adaptive`. **Effort is the latency dial** — it is always sent explicitly
+  (default `low`), because Opus 5.5's API default is `medium`. Thinking counts
+  toward `max_tokens`, so the default is 4096, and a reply that spent the whole
+  budget thinking surfaces as a readable "ran out of tokens" error rather than
+  a blank answer.
+- **Thinking blocks are not replayed.** The transcript stores only the text of
+  each assistant turn, so follow-ups never resend thinking blocks and Opus
+  5.5's preserved-thinking prefix check has nothing to bind to.
 
 ### The image is pinned to its turn
 
