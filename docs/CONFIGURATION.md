@@ -169,7 +169,7 @@ server is not reachable from the device.
 
 | Strategy | Where it applies | Needs |
 |---|---|---|
-| `gamescopectl` | Game Mode | A gamescope build shipping `gamescopectl` |
+| `gamescopectl` | Game Mode | A gamescope build shipping `gamescopectl` (Bazzite and current SteamOS do). Verified on a ROG Ally X with Bazzite, gamescope 3.17 |
 | `gamescope-atom` | Game Mode | `xprop` (package `xorg-xprop`) |
 | `grim` | Desktop Mode, wlroots | `grim` |
 | `spectacle` | Desktop Mode, KDE | `spectacle` |
@@ -186,6 +186,14 @@ per-capture cost of trying the ones that do not.
 
 Then work through:
 
+0. **`gamescopectl` says "Failed to open GAMESCOPE_WAYLAND_DISPLAY"** — it
+   could not find gamescope's socket. The plugin looks for `gamescope-N` in
+   `/run/user/<uid>`; check it exists, and that `gamescopectl` works by hand
+   (over SSH, with Game Mode running):
+   ```bash
+   export XDG_RUNTIME_DIR=/run/user/$(id -u) GAMESCOPE_WAYLAND_DISPLAY=gamescope-0
+   gamescopectl screenshot /tmp/test.png && ls -la /tmp/test.png
+   ```
 1. **No binaries found** — install `xprop` (`xorg-xprop`) at minimum.
 2. **`gamescope: not found` in Game Mode** — the plugin could not find a display
    whose root window carries a `GAMESCOPECTRL_*` property. Find the right

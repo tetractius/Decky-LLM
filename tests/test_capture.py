@@ -6,6 +6,7 @@ reconstruction, and graceful behaviour when no image converter exists.
 """
 
 import os
+import subprocess
 
 import pytest
 
@@ -63,6 +64,108 @@ class TestSessionEnv:
         env = capture_mod.session_env({})
 
         assert "WAYLAND_DISPLAY" not in env
+
+
+class TestGamescopeDiscovery:
+    """Regression: on a ROG Ally X (Bazzite, gamescope 3.17) the backend had
+    no GAMESCOPE_WAYLAND_DISPLAY, so gamescopectl failed with "Failed to open
+    GAMESCOPE_WAYLAND_DISPLAY". The runtime dir holds `gamescope-0`, not any
+    `wayland-*` socket."""
+
+    def _runtime(self, tmp_path, *names):
+        runtime = tmp_path / "run"
+        runtime.mkdir(exist_ok=True)
+        for name in names:
+            (runtime / name).touch()
+        return runtime
+
+    def test_sets_gamescope_wayland_display_from_the_socket(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("GAMESCOPE_WAYLAND_DISPLAY", raising=False)
+        runtime = self._runtime(
+            tmp_path, "gamescope-0", "gamescope-0-ei", "gamescope-0-ei.lock", "gamescope-0.lock"
+        )
+        monkeypatch.setattr(capture_mod, "_runtime_dir", lambda: str(runtime))
+
+        env = capture_mod.session_env({})
+
+        assert env["GAMESCOPE_WAYLAND_DISPLAY"] == "gamescope-0"
+        assert env["XDG_RUNTIME_DIR"] == str(runtime)
+
+    def test_an_existing_value_is_kept(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-1")
+        runtime = self._runtime(tmp_path, "gamescope-0")
+        monkeypatch.setattr(capture_mod, "_runtime_dir", lambda: str(runtime))
+        assert capture_mod.session_env({})["GAMESCOPE_WAYLAND_DISPLAY"] == "gamescope-1"
+
+    def test_finds_the_session_users_runtime_dir_when_ours_has_none(self, monkeypatch, tmp_path):
+        # e.g. a backend running as root: /run/user/0 has no gamescope.
+        base = tmp_path / "user"
+        (base / "0").mkdir(parents=True)
+        (base / "1000").mkdir()
+        (base / "1000" / "gamescope-0").touch()
+        monkeypatch.setattr(capture_mod, "_runtime_dir", lambda: str(base / "0"))
+
+        assert capture_mod._find_gamescope_runtime_dir(str(base)) == str(base / "1000")
+
+    def test_no_gamescope_anywhere_means_none(self, tmp_path, monkeypatch):
+        base = tmp_path / "user"
+        (base / "1000").mkdir(parents=True)
+        monkeypatch.setattr(capture_mod, "_runtime_dir", lambda: str(base / "1000"))
+        assert capture_mod._find_gamescope_runtime_dir(str(base)) is None
+
+
+class TestGamescopectl:
+    ENV = {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "XDG_RUNTIME_DIR": "/run/user/1000"}
+
+    @pytest.fixture(autouse=True)
+    def installed(self, monkeypatch):
+        monkeypatch.setattr(capture_mod, "have", lambda name: True)
+        monkeypatch.setattr(capture_mod, "GAMESCOPE_WAIT", 0.5)
+
+    def test_passes_an_explicit_path_and_moves_the_file_into_place(self, monkeypatch, tmp_path):
+        seen = {}
+
+        def fake_run(cmd, env=None, timeout=15.0):
+            seen["cmd"], seen["env"] = cmd, env
+            with open(cmd[2], "wb") as fh:  # gamescope writes the target
+                fh.write(b"\x89PNG" + b"x" * 100)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr(capture_mod, "_run", fake_run)
+        dest = str(tmp_path / "raw.png")
+
+        assert capture_mod._strategy_gamescopectl(dict(self.ENV), dest) == dest
+        assert seen["cmd"][:2] == ["gamescopectl", "screenshot"]
+        assert seen["cmd"][2].startswith("/tmp/decky-llm-")
+        assert not os.path.exists(seen["cmd"][2]), "moved, not copied"
+        assert os.path.getsize(dest) == 104
+        assert seen["env"]["GAMESCOPE_WAYLAND_DISPLAY"] == "gamescope-0"
+
+    def test_without_a_gamescope_session_it_says_so(self, tmp_path):
+        with pytest.raises(CaptureError, match="No gamescope session"):
+            capture_mod._strategy_gamescopectl({}, str(tmp_path / "raw.png"))
+
+    def test_a_failure_keeps_gamescopectls_own_words(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(
+            capture_mod,
+            "_run",
+            lambda cmd, env=None, timeout=15.0: subprocess.CompletedProcess(
+                cmd, 1, "", "Failed to open GAMESCOPE_WAYLAND_DISPLAY."
+            ),
+        )
+        with pytest.raises(CaptureError) as info:
+            capture_mod._strategy_gamescopectl(dict(self.ENV), str(tmp_path / "raw.png"))
+        assert "Failed to open GAMESCOPE_WAYLAND_DISPLAY" in info.value.detail
+
+    def test_success_with_no_file_is_an_error(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(
+            capture_mod,
+            "_run",
+            lambda cmd, env=None, timeout=15.0: subprocess.CompletedProcess(cmd, 0, "", ""),
+        )
+        monkeypatch.setattr(capture_mod, "_wait_for_gamescope_output", lambda since, timeout=1.0: None)
+        with pytest.raises(CaptureError, match="no screenshot file appeared"):
+            capture_mod._strategy_gamescopectl(dict(self.ENV), str(tmp_path / "raw.png"))
 
 
 class TestPostprocess:
@@ -190,6 +293,16 @@ class TestStrategySelection:
 
         assert "grim: nope" in excinfo.value.detail
         assert "import: nope" in excinfo.value.detail
+
+    def test_total_failure_keeps_each_tools_own_error(self, monkeypatch, tmp_path):
+        def handler(env, dest):
+            raise CaptureError("gamescopectl screenshot failed.", detail="Failed to open GAMESCOPE_WAYLAND_DISPLAY.\nmore")
+
+        monkeypatch.setitem(capture_mod.STRATEGIES, "gamescopectl", handler)
+        with pytest.raises(CaptureError) as info:
+            capture_mod.capture(str(tmp_path), {"strategy": "gamescopectl"})
+        assert "Failed to open GAMESCOPE_WAYLAND_DISPLAY." in info.value.detail
+        assert "more" not in info.value.detail, "first line only, to stay readable"
 
     def test_result_carries_usable_metadata(self, monkeypatch, tmp_path):
         def handler(env, dest):

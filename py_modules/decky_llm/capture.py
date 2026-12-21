@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -91,12 +92,43 @@ def have(binary: str) -> bool:
 # environment from what is on disk rather than guessing fixed values.
 
 
+#: gamescope's own Wayland sockets are `gamescope-0`, `gamescope-1`, ...;
+#: siblings like `gamescope-0-ei` and `gamescope-0.lock` are not.
+_GAMESCOPE_SOCKET = re.compile(r"^gamescope-\d+$")
+
+
 def _runtime_dir() -> Optional[str]:
     existing = os.environ.get("XDG_RUNTIME_DIR")
     if existing and os.path.isdir(existing):
         return existing
     candidate = f"/run/user/{os.getuid()}"
     return candidate if os.path.isdir(candidate) else None
+
+
+def _gamescope_sockets(runtime_dir: Optional[str]) -> List[str]:
+    if not runtime_dir or not os.path.isdir(runtime_dir):
+        return []
+    try:
+        names = os.listdir(runtime_dir)
+    except OSError:
+        return []
+    return sorted(name for name in names if _GAMESCOPE_SOCKET.match(name))
+
+
+def _find_gamescope_runtime_dir(base: str = "/run/user") -> Optional[str]:
+    """The runtime dir that holds a gamescope socket, from any user.
+
+    Normally that is our own (`/run/user/<uid>`). When the backend runs as a
+    different user than the gamescope session -- e.g. as root -- gamescope's
+    socket lives in the session user's runtime dir instead.
+    """
+    own = _runtime_dir()
+    if _gamescope_sockets(own):
+        return own
+    for candidate in sorted(glob.glob(os.path.join(base, "*"))):
+        if _gamescope_sockets(candidate):
+            return candidate
+    return None
 
 
 def _wayland_displays(runtime_dir: Optional[str]) -> List[str]:
@@ -125,8 +157,18 @@ def session_env(overrides: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     overrides = overrides or {}
 
     runtime_dir = _runtime_dir()
+    if not _gamescope_sockets(runtime_dir):
+        runtime_dir = _find_gamescope_runtime_dir() or runtime_dir
     if runtime_dir:
         env["XDG_RUNTIME_DIR"] = runtime_dir
+
+    # gamescopectl finds gamescope through this, not WAYLAND_DISPLAY. Decky's
+    # backend environment does not carry it, and without it gamescopectl
+    # fails with "Failed to open GAMESCOPE_WAYLAND_DISPLAY".
+    if not env.get("GAMESCOPE_WAYLAND_DISPLAY"):
+        sockets = _gamescope_sockets(runtime_dir)
+        if sockets:
+            env["GAMESCOPE_WAYLAND_DISPLAY"] = sockets[0]
 
     wayland = overrides.get("wayland_display") or env.get("WAYLAND_DISPLAY")
     if not wayland:
@@ -227,19 +269,49 @@ def _wait_for_gamescope_output(since: float, timeout: float = GAMESCOPE_WAIT) ->
 # post-processing (downscale / format conversion) and final placement.
 
 
-def _strategy_gamescopectl(env: Dict[str, str], _dest: str) -> str:
+def _wait_for_file(path: str, timeout: float = GAMESCOPE_WAIT) -> bool:
+    """Wait for `path` to exist and stop growing: gamescope writes it after
+    gamescopectl has already returned."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if os.path.exists(path):
+            first = os.path.getsize(path)
+            time.sleep(0.15)
+            if first > 0 and os.path.getsize(path) == first:
+                return True
+        time.sleep(0.15)
+    return False
+
+
+def _strategy_gamescopectl(env: Dict[str, str], dest: str) -> str:
     if not have("gamescopectl"):
         raise CaptureError("gamescopectl is not installed.")
+    if not env.get("GAMESCOPE_WAYLAND_DISPLAY"):
+        raise CaptureError(
+            "No gamescope session found (no gamescope-N socket in "
+            f"{env.get('XDG_RUNTIME_DIR') or '/run/user/*'})."
+        )
+    # gamescope itself writes the file, so give it a path it can always write
+    # to, then move it into place. Without a path, current gamescope (3.17)
+    # reports success but writes nothing findable.
+    target = f"/tmp/decky-llm-{os.getpid()}-{int(time.time() * 1000)}.png"
     since = time.time() - 1
-    result = _run(["gamescopectl", "screenshot"], env=env)
+    result = _run(["gamescopectl", "screenshot", target], env=env)
     if result.returncode != 0:
         raise CaptureError(
             "gamescopectl screenshot failed.",
             detail=(result.stderr or result.stdout or "").strip()[:400],
         )
-    path = _wait_for_gamescope_output(since)
+    if _wait_for_file(target):
+        shutil.move(target, dest)
+        return dest
+    # Older gamescope ignores the path and writes /tmp/gamescope_<time>.png.
+    path = _wait_for_gamescope_output(since, timeout=1.0)
     if not path:
-        raise CaptureError("gamescopectl ran but no screenshot file appeared in /tmp.")
+        raise CaptureError(
+            "gamescopectl ran but no screenshot file appeared.",
+            detail=(result.stderr or result.stdout or "").strip()[:400] or None,
+        )
     return path
 
 
@@ -434,7 +506,11 @@ def capture(dest_dir: str, config: Optional[Dict] = None) -> Capture:
         try:
             raw_path = handler(env, raw_base + ".png")
         except CaptureError as exc:
-            notes.append(f"{name}: {exc.message}")
+            # Keep the tool's own words: "failed." alone is not actionable.
+            reason = exc.message
+            if exc.detail:
+                reason += f" ({exc.detail.splitlines()[0][:160]})"
+            notes.append(f"{name}: {reason}")
             continue
         except (OSError, subprocess.SubprocessError) as exc:
             notes.append(f"{name}: {exc}")
@@ -478,6 +554,7 @@ def diagnostics(config: Optional[Dict] = None) -> Dict:
         "display": env.get("DISPLAY"),
         "wayland_display": env.get("WAYLAND_DISPLAY"),
         "xdg_runtime_dir": env.get("XDG_RUNTIME_DIR"),
+        "gamescope_wayland_display": env.get("GAMESCOPE_WAYLAND_DISPLAY"),
         "x_displays": _x_displays(),
         "gamescope_display": gamescope_display(env),
         "binaries": {
