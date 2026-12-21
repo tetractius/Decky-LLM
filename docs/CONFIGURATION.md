@@ -242,7 +242,8 @@ when that guess is wrong.
 
 | Setting | Default | Notes |
 |---|---|---|
-| `system_prompt` | *(see below)* | Steers tone and length. |
+| `system_prompt` | *(see below)* | Steers what answers focus on, tone and length. |
+| `include_context` | `on` | Send the running game, your playtime in it, and your device and OS with each question. See below. |
 | `history_limit` | `12` | Turns resent with each question. |
 | `resend_image_each_turn` | `off` | |
 | `request_timeout` | `90` | Seconds. Raise it for a slow local Ollama model. |
@@ -255,12 +256,31 @@ outside the window — losing it silently would make later answers subtly wrong.
 transcript being resent. Turn it on only if a provider seems to lose track of
 the image across turns.
 
-**`system_prompt`** defaults to a short instruction that tells the model it is
-talking to someone mid-game on a small screen, to answer briefly, and not to
-emit internal XML tags. That last clause dates from when thinking could be
-disabled and keeps stray `<thinking>` markup out of the reply on older models
-that still run without thinking. Keep it if you
-edit the prompt.
+**`include_context`** fixes generic answers. With only a screenshot, a model
+tends to describe the picture ("a dim, empty theater…"). With it on, every
+question starts with a short block the transcript does not show:
+
+```
+[Context from the plugin, not typed by the player]
+Game: Destiny 2 (Steam app 1085660)
+Player's total playtime in this game: 80 h
+Device: ASUS ROG Ally X RC72LA, Bazzite 43, Game Mode
+```
+
+The game and playtime come from Steam; the device from the firmware
+(`/sys/devices/virtual/dmi/id`) and the OS from `/etc/os-release`. The panel
+shows the detected game under **Quick questions**. Turn it off in **Settings →
+Conversation** if you'd rather not send these details.
+
+**`system_prompt`** defaults to instructions to use that context: identify the
+game, read on-screen objectives and HUD text, answer what the player is trying
+to do (where they are, what the objective means, what to do next) with
+knowledge of that specific game, say so when unsure rather than invent, avoid
+spoilers, and keep it short for a small screen. It also asks the model not to
+emit internal XML tags, which keeps stray `<thinking>` markup out of replies
+on older models that run without thinking; keep that line if you edit the
+prompt. A settings file still holding an older built-in prompt word for word
+is upgraded to the current one; an edited prompt is left alone.
 
 ## Resetting
 

@@ -47,6 +47,7 @@ export function Transcript({ turns, compact = false }: Props) {
               }}
             >
               {mine ? "You" : "Assistant"}
+              {mine && turn.game ? ` · ${turn.game}` : ""}
               {!mine && turn.model ? ` · ${shortModelName(turn.model)}` : ""}
               {turn.hasImage ? " · screenshot attached" : ""}
               {turn.createdAt ? ` · ${formatTime(turn.createdAt)}` : ""}

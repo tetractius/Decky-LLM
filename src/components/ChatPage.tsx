@@ -3,6 +3,7 @@ import { DialogButton, Focusable, Spinner, TextField } from "@decky/ui";
 
 import { ApiError, api } from "../api";
 import { describeError, formatUsage } from "../lib/format";
+import { runningGame } from "../runningGame";
 import type { AskResult, Turn } from "../types";
 import { Transcript } from "./Transcript";
 
@@ -33,7 +34,7 @@ export function ChatPage() {
     setBusy(true);
     setError(null);
     try {
-      const result = await api.ask(asked);
+      const result = await api.ask(asked, undefined, runningGame());
       setTurns(result.history);
       setLast(result);
       setQuestion("");

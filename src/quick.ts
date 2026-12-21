@@ -11,6 +11,7 @@ import { Navigation } from "@decky/ui";
 import { ApiError, api } from "./api";
 import { describeError, shortModelName, toastPreview, truncate } from "./lib/format";
 import { CHAT_ROUTE } from "./routes";
+import { runningGame } from "./runningGame";
 import type { Tier } from "./types";
 
 /** How long to let the menu slide away before grabbing the frame, so the
@@ -22,11 +23,12 @@ const TOAST_MS = 9000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function askInBackground(question: string, tier: Tier): Promise<void> {
+  const game = runningGame();
   Navigation.CloseSideMenus();
   await sleep(MENU_CLOSE_DELAY_MS);
 
   try {
-    const result = await api.captureAndAsk(question, tier);
+    const result = await api.captureAndAsk(question, tier, game);
     toaster.toast({
       title: truncate(question, 60),
       body: toastPreview(result.reply),

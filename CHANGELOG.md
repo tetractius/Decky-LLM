@@ -2,6 +2,13 @@
 
 ## 0.1.1
 
+- **Answers know your game.** Each question now carries the running game
+  (from Steam), your playtime in it, and the device and OS, and a new default
+  system prompt asks for game-specific answers: the on-screen objective, where
+  you are, what to do next. Before, a quick question on a ROG Ally X got "a
+  dim, empty theater…". On by default; **Settings → Conversation** turns it
+  off. Settings files holding the old built-in prompt are upgraded.
+
 - **Fix: screenshots in Game Mode on Bazzite / ROG Ally X.** The plugin did
   not tell `gamescopectl` where gamescope's socket is
   (`GAMESCOPE_WAYLAND_DISPLAY`), and asked for a screenshot without a file

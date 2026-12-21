@@ -164,6 +164,12 @@ Best — so a "Plan my build" question can go to Opus while "What is this?"
 stays on Haiku), add new ones (up to 8) or remove them, then **Save quick
 questions**.
 
+**Answers know your game.** Each question goes out with the game Steam says
+is running, your playtime in it, and your device and OS, and the model is told
+to answer about *that game* — the objective on screen, where you are, what to
+do next — rather than describe the picture. The panel shows the detected game.
+Turn it off in **Settings → Conversation**.
+
 **What it costs.** Each answer shows its token count. On Claude, a quick
 question on Haiku 5.5 costs a fraction of a cent; a typed question on
 Opus 5.5 at the default low effort is around a cent or two. On this device

@@ -11,6 +11,15 @@ export type Tier = "fast" | "balanced" | "best";
 export const TIERS: Tier[] = ["fast", "balanced", "best"];
 export type TierModels = Record<Tier, string>;
 
+/** The running game, sent with each question as context. */
+export interface GameInfo {
+  name: string;
+  appid: number | null;
+  playtimeMinutes: number | null;
+  /** False for a non-Steam game added to the library. */
+  steam: boolean;
+}
+
 export interface QuickQuestion {
   question: string;
   tier: Tier;
@@ -110,6 +119,8 @@ export interface PluginSettings {
   system_prompt: string;
   /** The level typed questions and follow-ups use. */
   chat_tier: Tier;
+  /** Send the running game, playtime, device and OS with each question. */
+  include_context: boolean;
   history_limit: number;
   resend_image_each_turn: boolean;
   request_timeout: number;
@@ -143,6 +154,8 @@ export interface Turn {
   createdAt: number;
   /** The model that wrote an assistant turn; empty for the user's turns. */
   model: string;
+  /** The game a user turn was asked about; empty when unknown. */
+  game: string;
 }
 
 export interface Screenshot {

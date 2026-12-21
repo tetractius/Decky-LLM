@@ -22,13 +22,34 @@ from .local_llm import DEFAULT_MODEL as LOCAL_DEFAULT_MODEL
 SETTINGS_FILENAME = "settings.json"
 
 DEFAULT_SYSTEM_PROMPT = (
+    "You are an expert gaming assistant on a handheld console. The player has "
+    "paused mid-game to ask you something, usually with a screenshot of what is "
+    "on their screen right now.\n\n"
+    "Questions may start with a context block from the plugin naming the game, "
+    "the player's playtime and their device. Use it to identify the game, then "
+    "answer with what you know about that game specifically: its quests, "
+    "mechanics, items, locations, characters and common strategies. Read the "
+    "on-screen text -- objectives, quest names, HUD values, menus -- and use it.\n\n"
+    "Answer what the player is trying to do, not just what the picture shows: "
+    "where they are, what the current objective means, and what to do next. If "
+    "you are unsure of a game-specific detail, say so instead of inventing it. "
+    "Don't spoil story beyond what is on screen unless asked. For questions "
+    "about settings or performance, take the device and OS into account.\n\n"
+    "Keep it short: they are reading on a small screen and want to get back to "
+    "playing. A few sentences, or a few bullets for steps.\n"
+    "Do not include internal or system XML tags in your response."
+)
+
+#: Earlier built-in prompts. A settings file still holding one of these word
+#: for word gets the current default instead; an edited prompt is kept.
+PREVIOUS_DEFAULT_SYSTEM_PROMPTS = (
     "You are a concise in-game assistant running on a handheld gaming console. "
     "The user is playing a game and has sent you a screenshot of their current "
     "frame. Answer their question about it directly and briefly -- they are "
     "reading on a small screen and want to get back to playing.\n"
     "Identify the game when it is relevant. If the screenshot is ambiguous, say "
     "what you can see and ask one short clarifying question.\n"
-    "Do not include internal or system XML tags in your response."
+    "Do not include internal or system XML tags in your response.",
 )
 
 #: Model levels. Every provider maps each level to one of its models, so a
@@ -51,6 +72,9 @@ MAX_QUICK_QUESTION_LENGTH = 200
 DEFAULTS: Dict[str, Any] = {
     "provider": "anthropic",
     "system_prompt": DEFAULT_SYSTEM_PROMPT,
+    # Tell the model which game is running (from Steam) and on what device
+    # and OS. Makes answers game-specific instead of a description of pixels.
+    "include_context": True,
     # Which model level typed questions and follow-ups use. Quick questions
     # carry their own level.
     "chat_tier": "best",
@@ -173,6 +197,8 @@ def normalize(data: Dict[str, Any]) -> Dict[str, Any]:
     - A provider with a single ``model`` and no ``models`` uses that model on
       every level.
     """
+    if data.get("system_prompt") in PREVIOUS_DEFAULT_SYSTEM_PROMPTS:
+        data["system_prompt"] = DEFAULT_SYSTEM_PROMPT
     questions = data.get("quick_questions")
     if isinstance(questions, list):
         data["quick_questions"] = [
