@@ -32,6 +32,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from .capture import host_env
 from .errors import ConfigError
 from .log import logger
 
@@ -127,7 +128,7 @@ def catalog_public() -> List[Dict[str, Any]]:
 def podman_env(home: Optional[str] = None) -> Dict[str, str]:
     """Rootless podman needs HOME and XDG_RUNTIME_DIR, which Decky's backend
     environment may not carry."""
-    env = dict(os.environ)
+    env = host_env()
     if home:
         env["HOME"] = home
     runtime = env.get("XDG_RUNTIME_DIR")
@@ -141,7 +142,7 @@ def podman_env(home: Optional[str] = None) -> Dict[str, str]:
 def _default_run(cmd: Sequence[str], env: Dict[str, str], timeout: float) -> subprocess.CompletedProcess:
     logger.info("decky-llm: running %s", " ".join(cmd))
     return subprocess.run(
-        list(cmd), env=env, capture_output=True, text=True, timeout=timeout, check=False
+        list(cmd), env=host_env(env), capture_output=True, text=True, timeout=timeout, check=False
     )
 
 

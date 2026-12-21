@@ -7,6 +7,11 @@
   (`GAMESCOPE_WAYLAND_DISPLAY`), and asked for a screenshot without a file
   path, which gamescope 3.17 accepts but does not write anywhere findable.
   It now finds the `gamescope-N` socket and passes an explicit path.
+- **Fix: system programs started by the plugin crashed** with "symbol lookup
+  error" (seen with `gamescopectl`). Decky Loader is a bundled program whose
+  `LD_LIBRARY_PATH` points at its own older libraries, and every program the
+  plugin started inherited it. Screenshots, image conversion and the
+  on-device model's podman now all start with the system's libraries.
 - When every capture method fails, the error now includes each tool's own
   message instead of just "failed".
 

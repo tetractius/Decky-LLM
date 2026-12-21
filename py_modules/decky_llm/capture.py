@@ -29,6 +29,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence
@@ -65,6 +66,49 @@ class Capture:
 # ---------------------------------------------------------------------------
 # process helpers
 
+#: Variables a bundled (PyInstaller) Decky Loader points at its own libraries.
+_LIBRARY_VARS = ("LD_LIBRARY_PATH",)
+
+
+def host_env(base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """The environment to start *system* programs with.
+
+    Decky Loader ships as a PyInstaller bundle, which points LD_LIBRARY_PATH
+    at its own unpacked libraries -- including an older libstdc++. Every
+    program the plugin starts inherits that, so a system binary built with a
+    newer GCC dies at load time. Seen on a ROG Ally X with Bazzite:
+    ``gamescopectl: symbol lookup error: undefined symbol:
+    _ZNSt8__format15__do_vformat_to...`` (std::format, GCC 13+).
+
+    PyInstaller keeps the original value in ``<VAR>_ORIG``; restore it when
+    present, otherwise drop the bundle's own directories and keep the rest.
+    """
+    env = dict(os.environ if base is None else base)
+    bundle = getattr(sys, "_MEIPASS", None)
+    for var in _LIBRARY_VARS:
+        original = env.pop(f"{var}_ORIG", None)
+        if original is not None:
+            if original:
+                env[var] = original
+            else:
+                env.pop(var, None)
+            continue
+        current = env.get(var)
+        if not current:
+            continue
+        kept = [
+            part
+            for part in current.split(os.pathsep)
+            if part
+            and "/_MEI" not in part
+            and not (bundle and os.path.abspath(part).startswith(os.path.abspath(bundle)))
+        ]
+        if kept:
+            env[var] = os.pathsep.join(kept)
+        else:
+            env.pop(var, None)
+    return env
+
 
 def _run(
     cmd: Sequence[str], env: Optional[Dict[str, str]] = None, timeout: float = 15.0
@@ -72,7 +116,8 @@ def _run(
     logger.info("decky-llm: running %s", " ".join(cmd))
     return subprocess.run(
         list(cmd),
-        env=env,
+        # Never let a system program inherit Decky's bundled libraries.
+        env=host_env(env),
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -153,7 +198,7 @@ def _x_displays() -> List[str]:
 
 def session_env(overrides: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     """Build the environment screenshot tools need to reach the compositor."""
-    env = dict(os.environ)
+    env = host_env()
     overrides = overrides or {}
 
     runtime_dir = _runtime_dir()
