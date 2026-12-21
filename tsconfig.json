@@ -9,12 +9,15 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "esModuleInterop": true,
+    // Third-party .d.ts files (vitest's, via `types` below) reference the
+    // NodeJS namespace and node: builtins. Checking their internals is not
+    // this project's job -- our own use of them is still type-checked.
+    "skipLibCheck": true,
     "noImplicitReturns": true,
     "noImplicitThis": true,
     "noImplicitAny": true,
     "strict": true,
     "allowSyntheticDefaultImports": true,
-    "skipLibCheck": true,
     "types": ["vitest/globals"]
   },
   "include": ["src"],

@@ -88,6 +88,12 @@ Newer OpenAI models replaced `max_tokens` with `max_completion_tokens`. The
 plugin sends the old name, and if the API objects, retries with the new one —
 you do not need to configure this.
 
+**For LM Studio or `llama-server`, use the llama.cpp provider below** — it
+needs no API key. (Pointing the OpenAI provider at them also works, but then
+`api_key` must be non-empty, though the server ignores it.) Either way,
+`base_url` must *not* end in `/v1`: the plugin appends `/v1/chat/completions`
+itself. See [LOCAL_MODELS.md](LOCAL_MODELS.md).
+
 ### llama.cpp
 
 `llama-server` speaks the OpenAI chat-completions API, so this uses the same

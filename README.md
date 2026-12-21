@@ -205,8 +205,11 @@ seconds. **Stop (frees memory)** when you're done playing.
   noticeably weaker than Claude on strategy questions.
 
 **Or run it on another machine.** A home server or desktop can run much
-bigger models without slowing the game. Run llama.cpp there and pick
-**llama.cpp** as the provider:
+bigger models without slowing the game, and no question leaves your network.
+Run llama.cpp (or LM Studio) there and pick **llama.cpp** as the provider —
+[docs/LOCAL_MODELS.md](docs/LOCAL_MODELS.md) walks through the setup and the
+networking, and [local-test/](local-test/README.md) lets you try models from
+your desktop before touching the handheld:
 
 ```bash
 llama-server -hf ggml-org/gemma-3-12b-it-GGUF --host 0.0.0.0 --port 8080
@@ -251,6 +254,8 @@ Full instructions, including prerequisites and cross-compiling notes:
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the pieces fit together and why they are shaped this way |
 | [docs/TESTING.md](docs/TESTING.md) | Running the tests, what is covered, and the on-device smoke test |
 | [docs/PUBLISHING.md](docs/PUBLISHING.md) | Cutting a release and submitting to the Decky plugin store |
+| [docs/LOCAL_MODELS.md](docs/LOCAL_MODELS.md) | Running against your own machine with LM Studio or llama.cpp, and which model to pick |
+| [local-test/README.md](local-test/README.md) | Trying models and prompts from your desktop, with no device involved |
 
 ## How screenshots are taken
 
