@@ -12,6 +12,10 @@
   `LD_LIBRARY_PATH` points at its own older libraries, and every program the
   plugin started inherited it. Screenshots, image conversion and the
   on-device model's podman now all start with the system's libraries.
+- **Fix: "Could not reach api.anthropic.com ([SSL: CERTIFICATE_VERIFY_FAILED])"
+  on Fedora-based systems such as Bazzite.** Decky's bundled Python looks for
+  trusted root certificates where it was built and found none; the plugin now
+  loads the system's certificate bundle when that happens.
 - When every capture method fails, the error now includes each tool's own
   message instead of just "failed".
 
