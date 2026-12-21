@@ -1,0 +1,43 @@
+name: Release
+
+# Push a tag like v0.2.0 to publish a release. install.sh downloads the
+# decky-llm.zip attached here.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Test
+        run: |
+          python -m pip install pytest
+          python -m pytest
+          pnpm run typecheck
+          pnpm run test
+      - name: Check the tag matches package.json
+        run: |
+          want="v$(node -p "require('./package.json').version")"
+          test "$GITHUB_REF_NAME" = "$want" || {
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $want"; exit 1; }
+      - run: make package
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: decky-llm.zip
+          generate_release_notes: true

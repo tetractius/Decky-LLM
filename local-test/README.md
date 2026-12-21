@@ -141,9 +141,9 @@ generated image, not of the pipeline.
 | Flag | Default | |
 |---|---|---|
 | `--base-url` | `http://localhost:1234` | **No `/v1`** — the adapter appends it. The scripts warn if you include it |
-| `--provider` | `openai` | `openai` for LM Studio and llama-server, `ollama` for Ollama |
+| `--provider` | `llamacpp` | `llamacpp` for LM Studio and llama-server, `ollama` for Ollama, `openai` for any other OpenAI-compatible server |
 | `--model` | first one the server lists | |
-| `--api-key` | `local` | Local servers ignore it, but the OpenAI adapter refuses to build a request without a non-empty value |
+| `--api-key` | *(none)* | Only if the server checks one. With `--provider openai` a placeholder (`local`) is filled in, since that adapter refuses to build a request without a key |
 | `--timeout` | `180` | Higher than the plugin's 90s default, because the first request pays for the model load |
 | `--format` | `png` | The plugin defaults to `jpeg` for bandwidth; `png` keeps small text crisp, which matters more here |
 | `--verbose` | off | Show the backend's own INFO logging |

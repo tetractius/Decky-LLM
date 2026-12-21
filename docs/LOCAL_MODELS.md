@@ -13,20 +13,26 @@ Two servers are covered here:
 
 | | Good for | Plugin provider |
 |---|---|---|
-| [**LM Studio**](#lm-studio) | Getting running in ten minutes, trying models | `openai` |
-| [**llama.cpp**](#llamacpp) | Headless boxes, scripting, pinning exact versions | `openai` |
+| [**LM Studio**](#lm-studio) | Getting running in ten minutes, trying models | **llama.cpp** |
+| [**llama.cpp**](#llamacpp) | Headless boxes, scripting, pinning exact versions | **llama.cpp** |
 
-Ollama also works and has its own provider — see
-[CONFIGURATION.md](CONFIGURATION.md#ollama).
+Both speak the OpenAI chat-completions API without needing a key, which is
+what the plugin's **llama.cpp** provider is for. Ollama also works and has its
+own provider — see [CONFIGURATION.md](CONFIGURATION.md#ollama).
+
+No second machine? The **On this device** provider runs a small vision model
+on the handheld itself — see the
+[README](../README.md#4-run-a-model-on-the-handheld-itself). This page is for
+when you want a bigger model than a handheld can hold.
 
 ---
 
-## Two things that will bite you first
+## The thing that will bite you first
 
-Both are worth reading before you start, because both fail in ways that do not
+Worth reading before you start, because it fails in a way that does not
 obviously point at the cause.
 
-**1. Do not put `/v1` in the Base URL.**
+**Do not put `/v1` in the Server URL.**
 
 The plugin appends `/v1/chat/completions` itself. LM Studio's server panel
 displays its endpoint as `http://localhost:1234/v1`, and pasting that verbatim
@@ -38,15 +44,9 @@ correct    http://192.168.1.50:1234
 wrong      http://192.168.1.50:1234/v1
 ```
 
-**2. The OpenAI provider needs a non-empty API key, even though your server
-ignores it.**
-
-The plugin refuses to build a request without one and tells you to set a key in
-Settings. Local servers do not check it. Put any placeholder in the field:
-
-```
-api_key    local
-```
+**If you use the OpenAI provider instead**, it needs a non-empty API key even
+though your server ignores it — put any placeholder, e.g. `local`. The
+llama.cpp provider needs no key, which is why it is the one to use.
 
 ---
 
@@ -130,13 +130,13 @@ field.
 
 ### Plugin settings
 
-**Settings → Provider → OpenAI**
+**Settings → Provider → llama.cpp (self-hosted)**
 
 | Field | Value |
 |---|---|
-| Base URL | `http://192.168.1.50:1234` — your Mac's LAN IP, **no `/v1`** |
-| API key | `local` |
-| Model | the `id` from `/v1/models`, e.g. `qwen2.5-vl-7b-instruct` |
+| Server URL | `http://192.168.1.50:1234` — your Mac's LAN IP, **no `/v1`** |
+| API key | leave empty |
+| Fast / Balanced / Best model | the `id` from `/v1/models`, e.g. `qwen2.5-vl-7b-instruct`. LM Studio serves whichever model is named, so you can put a small model on Fast and a bigger one on Best |
 | Max tokens | `1024` |
 
 And under **Conversation**, raise `request_timeout` from `90` to `180`. The
@@ -211,9 +211,9 @@ curl -s http://localhost:8080/v1/models | python3 -m json.tool
 
 ### Plugin settings
 
-Identical to LM Studio, with port `8080`. The Model field can be whatever
-`/v1/models` reports — `llama-server` serves the one model it loaded regardless
-of what you ask for, so this field is mostly cosmetic here.
+Identical to LM Studio, with port `8080` — and leave the three model fields
+empty: `llama-server` serves the one model it loaded regardless of what you ask
+for.
 
 ### Raising the Metal memory ceiling
 

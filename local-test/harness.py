@@ -71,9 +71,10 @@ def add_common_arguments(parser) -> None:
     """Register the connection flags every script here accepts."""
     parser.add_argument(
         "--provider",
-        default="openai",
-        choices=("openai", "ollama", "anthropic"),
-        help="openai for LM Studio and llama-server (default), ollama for Ollama",
+        default="llamacpp",
+        choices=("llamacpp", "openai", "ollama", "anthropic"),
+        help="llamacpp for LM Studio and llama-server (default; no key needed), "
+        "ollama for Ollama, openai for any other OpenAI-compatible server",
     )
     parser.add_argument(
         "--base-url",
@@ -88,9 +89,10 @@ def add_common_arguments(parser) -> None:
     )
     parser.add_argument(
         "--api-key",
-        default=PLACEHOLDER_KEY,
-        help="Ignored by local servers, but the OpenAI adapter requires a "
-        "non-empty value (default: %(default)s)",
+        default="",
+        help="Only if the server checks one. With --provider openai a "
+        f"placeholder ({PLACEHOLDER_KEY!r}) is filled in, since that adapter "
+        "refuses to build a request without a key.",
     )
     parser.add_argument(
         "--timeout",
@@ -139,8 +141,11 @@ def build_settings(args, **overrides: Any) -> Settings:
     }
     if args.model:
         patch[args.provider]["model"] = args.model
-    if getattr(args, "api_key", ""):
-        patch[args.provider]["api_key"] = args.api_key
+    api_key = getattr(args, "api_key", "") or (
+        PLACEHOLDER_KEY if args.provider == "openai" else ""
+    )
+    if api_key:
+        patch[args.provider]["api_key"] = api_key
 
     for key, value in overrides.items():
         if isinstance(value, dict) and isinstance(patch.get(key), dict):
