@@ -23,7 +23,9 @@ import {
 } from "react-icons/fa";
 
 import { ApiError, api } from "../api";
+import { runningGame } from "../runningGame";
 import {
+  parseSites,
   activeModels,
   describeError,
   describeLocalStatus,
@@ -204,6 +206,9 @@ export function SettingsPanel() {
       quick_questions: draft.quick_questions
         .map((q) => ({ ...q, question: q.question.trim() }))
         .filter((q) => q.question),
+      game_guides: Object.fromEntries(
+        Object.entries(draft.game_guides).map(([game, url]) => [game, url.trim()]),
+      ),
       anthropic: withoutMask(draft.anthropic),
       openai: withoutMask(draft.openai),
       llamacpp: withoutMask(draft.llamacpp),
@@ -310,6 +315,26 @@ export function SettingsPanel() {
                 }
               />
             </PanelSectionRow>
+            <PanelSectionRow>
+              <ToggleField
+                label="Look things up in game guides"
+                description="Claude may search and read the guide sites below for game-specific answers. Adds a few seconds; each search costs about one cent."
+                checked={draft.anthropic.guide_lookups}
+                onChange={(value) => apply({ anthropic: { guide_lookups: value } })}
+              />
+            </PanelSectionRow>
+            {draft.anthropic.guide_lookups && (
+              <PanelSectionRow>
+                <TextField
+                  label="Guide sites"
+                  description="Separated by commas. Subdomains are included (fandom.com covers every wiki on it)."
+                  value={draft.anthropic.guide_domains.join(", ")}
+                  onChange={(e) =>
+                    edit({ anthropic: { guide_domains: parseSites(e.target.value) } })
+                  }
+                />
+              </PanelSectionRow>
+            )}
             <PanelSectionRow>
               <ToggleField
                 label="Fall back on refusals"
@@ -478,6 +503,13 @@ export function SettingsPanel() {
           </PanelSectionRow>
         )}
       </PanelSection>
+
+      <GameGuideSection
+        guides={draft.game_guides}
+        onEdit={(game_guides) => edit({ game_guides })}
+        onSave={saveDraft}
+        busy={busy}
+      />
 
       <PanelSection title="Quick questions">
         <PanelSectionRow>
@@ -850,5 +882,53 @@ function LocalModelFields({
         />
       </PanelSectionRow>
     </>
+  );
+}
+
+/** A guide link for the game that is running now. Claude starts there. */
+function GameGuideSection({
+  guides,
+  onEdit,
+  onSave,
+  busy,
+}: {
+  guides: Record<string, string>;
+  onEdit: (guides: Record<string, string>) => void;
+  onSave: () => void;
+  busy: boolean;
+}) {
+  const game = runningGame();
+  const key = game
+    ? Object.keys(guides).find((name) => name.toLowerCase() === game.name.toLowerCase()) ??
+      game.name
+    : null;
+
+  return (
+    <PanelSection title="Game guide">
+      {game && key ? (
+        <>
+          <PanelSectionRow>
+            <TextField
+              label={`Guide for ${game.name}`}
+              description="A walkthrough or wiki link, e.g. https://www.ign.com/wikis/... Claude reads it first when it looks things up."
+              value={guides[key] ?? ""}
+              onChange={(e) => onEdit({ ...guides, [key]: e.target.value })}
+            />
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={busy} onClick={onSave}>
+              <FaSave style={{ marginRight: 8 }} />
+              Save guide
+            </ButtonItem>
+          </PanelSectionRow>
+        </>
+      ) : (
+        <PanelSectionRow>
+          <div style={{ fontSize: 12, opacity: 0.7 }}>
+            Start a game to set its guide link.
+          </div>
+        </PanelSectionRow>
+      )}
+    </PanelSection>
   );
 }

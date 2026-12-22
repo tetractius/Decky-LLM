@@ -268,3 +268,32 @@ class TestOlderShapes:
             "best": "gpt-4o",
         }
         assert "model" not in data["openai"]
+
+
+class TestGuideSettings:
+    def test_defaults_are_valid_and_on(self):
+        validate(DEFAULTS)
+        assert DEFAULTS["anthropic"]["guide_lookups"] is True
+        assert "ign.com" in DEFAULTS["anthropic"]["guide_domains"]
+        assert DEFAULTS["game_guides"] == {}
+
+    @pytest.mark.parametrize(
+        "bad",
+        [[], ["https://ign.com"], ["ign.com/wikis"], ["ign"], [42], ["x.com"] * 65],
+    )
+    def test_guide_sites_must_be_plain_hostnames(self, bad):
+        data = dict(DEFAULTS, anthropic=dict(DEFAULTS["anthropic"], guide_domains=bad))
+        with pytest.raises(ConfigError):
+            validate(data)
+
+    def test_a_game_guide_must_be_a_link(self):
+        with pytest.raises(ConfigError, match="not a web link"):
+            validate(dict(DEFAULTS, game_guides={"Control Resonant": "ign wiki"}))
+        validate(dict(DEFAULTS, game_guides={"Control Resonant": "https://www.ign.com/wikis/control-resonant"}))
+        validate(dict(DEFAULTS, game_guides={"Control Resonant": ""}))
+
+    @pytest.mark.parametrize("bad", [0, 11, "3"])
+    def test_lookup_caps_are_bounded(self, bad):
+        data = dict(DEFAULTS, anthropic=dict(DEFAULTS["anthropic"], guide_max_searches=bad))
+        with pytest.raises(ConfigError):
+            validate(data)

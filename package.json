@@ -1,6 +1,6 @@
 {
   "name": "decky-llm",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Decky Loader plugin: screenshot your game and chat about it with Claude, OpenAI, or a local Ollama server.",
   "type": "module",
   "scripts": {

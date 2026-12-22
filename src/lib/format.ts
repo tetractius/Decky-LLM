@@ -92,6 +92,27 @@ export function localIsBusy(phase: string): boolean {
   return ["pulling", "starting", "downloading", "loading"].includes(phase);
 }
 
+/** Where a source came from, short: `https://www.ign.com/wikis/x` -> `ign.com`. */
+export function sourceLabel(url: string): string {
+  const match = /^https?:\/\/([^/?#]+)/i.exec(url.trim());
+  if (!match) return url;
+  return match[1].toLowerCase().replace(/^www\./, "");
+}
+
+/** The distinct sites behind an answer, e.g. `ign.com · control.fandom.com`. */
+export function sourcesLine(sources: { url: string }[] | undefined): string {
+  const sites = Array.from(new Set((sources ?? []).map((s) => sourceLabel(s.url))));
+  return sites.join(" · ");
+}
+
+/** Parse a comma- or space-separated list of sites into hostnames. */
+export function parseSites(text: string): string[] {
+  return text
+    .split(/[\s,]+/)
+    .map((site) => site.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, ""))
+    .filter(Boolean);
+}
+
 /** `Fast · Haiku 5.5`, for dropdowns and button captions. */
 export function describeTier(tier: string, model: string): string {
   return `${tierLabel(tier)} · ${shortModelName(model)}`;

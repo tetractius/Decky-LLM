@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import tempfile
 from typing import Any, Dict
 
@@ -64,6 +65,19 @@ DEFAULT_QUICK_QUESTIONS = (
     {"question": "Translate the text on screen.", "tier": "fast"},
 )
 
+#: Guide sites Claude may search and read when guide lookups are on. Plain
+#: hostnames; subdomains are covered (fandom.com covers every wiki on it).
+DEFAULT_GUIDE_DOMAINS = (
+    "ign.com",
+    "fandom.com",
+    "fextralife.com",
+    "gamefaqs.gamespot.com",
+    "game8.co",
+    "powerpyx.com",
+)
+
+_HOSTNAME = re.compile(r"^(?=.{4,253}$)([a-z0-9-]{1,63}\.)+[a-z]{2,63}$")
+
 #: Most one-press buttons the panel will show, and the longest label allowed.
 MAX_QUICK_QUESTIONS = 8
 MAX_QUICK_QUESTION_LENGTH = 200
@@ -75,6 +89,9 @@ DEFAULTS: Dict[str, Any] = {
     # Tell the model which game is running (from Steam) and on what device
     # and OS. Makes answers game-specific instead of a description of pixels.
     "include_context": True,
+    # A guide to start from, per game: {"Control Resonant": "https://..."}.
+    # Keyed by the name Steam reports; matched case-insensitively.
+    "game_guides": {},
     # Which model level typed questions and follow-ups use. Quick questions
     # carry their own level.
     "chat_tier": "best",
@@ -113,6 +130,14 @@ DEFAULTS: Dict[str, Any] = {
         # model instead of returning the refusal. Not sent for Haiku, which
         # has no server-side fallback.
         "server_side_fallbacks": True,
+        # Let Claude search and read game guides (Anthropic's server-side web
+        # search and web fetch tools), limited to `guide_domains`. Each
+        # search costs about a cent; reading pages costs only their tokens.
+        "guide_lookups": True,
+        "guide_domains": list(DEFAULT_GUIDE_DOMAINS),
+        # Per-question caps, which bound both cost and waiting.
+        "guide_max_searches": 3,
+        "guide_max_fetches": 3,
     },
     "openai": {
         "api_key": "",
@@ -277,6 +302,30 @@ def validate(data: Dict[str, Any]) -> None:
             f"Unknown Anthropic effort {effort!r}. "
             f"Pick one of: {', '.join(ANTHROPIC_EFFORTS)}."
         )
+
+    anthropic = data.get("anthropic", {})
+    domains = anthropic.get("guide_domains")
+    if not isinstance(domains, list) or not 1 <= len(domains) <= 64:
+        raise ConfigError("anthropic.guide_domains must list 1 to 64 sites.")
+    for domain in domains:
+        if not isinstance(domain, str) or not _HOSTNAME.match(domain):
+            raise ConfigError(
+                f"{domain!r} is not a plain site name. Use e.g. ign.com "
+                "(no https://, no path)."
+            )
+    for key in ("guide_max_searches", "guide_max_fetches"):
+        value = anthropic.get(key)
+        if not isinstance(value, int) or not 1 <= value <= 10:
+            raise ConfigError(f"anthropic.{key} must be between 1 and 10.")
+
+    guides = data.get("game_guides")
+    if not isinstance(guides, dict):
+        raise ConfigError("game_guides must map game names to guide links.")
+    for game, url in guides.items():
+        if not isinstance(game, str) or not isinstance(url, str):
+            raise ConfigError("game_guides must map game names to guide links.")
+        if url and not re.match(r"^https?://[^\s/]+\.[^\s/]+(/\S*)?$", url):
+            raise ConfigError(f"The guide for {game} is not a web link: {url!r}")
 
     if data.get("chat_tier") not in TIERS:
         raise ConfigError(

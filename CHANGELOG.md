@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.2
+
+- **Answers from game guides (Claude).** Claude can search and read
+  walkthroughs and wikis (IGN, Fandom, Fextralife, GameFAQs, Game8, PowerPyx
+  by default) with Anthropic's server-side web search and web fetch, limited
+  to those sites and capped at 3 searches and 3 page reads per question. Give
+  a game its own guide link in **Settings → Game guide** and Claude starts
+  there. Answers list the sites they used. On by default; each search costs
+  about a cent.
+- Turns that the API pauses mid-lookup (`pause_turn`) are resumed.
+
 ## 0.1.1
 
 - **Answers know your game.** Each question now carries the running game

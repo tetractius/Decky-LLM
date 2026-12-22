@@ -25,6 +25,16 @@ from .http import RETRYABLE_STATUSES, join_url, post_json
 from .log import logger
 
 ANTHROPIC_VERSION = "2023-06-01"
+#: Anthropic's server-side web tools (with dynamic filtering). Claude runs the
+#: searches and page reads itself; results come back in the same response.
+WEB_SEARCH_TOOL = "web_search_20260318"
+WEB_FETCH_TOOL = "web_fetch_20260318"
+#: Cap on how much of a guide page goes into context, in tokens.
+GUIDE_PAGE_TOKENS = 8000
+#: How many times to resume a turn the API paused mid-lookup.
+MAX_PAUSE_RESUMES = 3
+#: Sources shown under an answer.
+MAX_SOURCES = 3
 #: Beta flag for the `fallbacks: "default"` scalar form.
 ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
@@ -45,6 +55,8 @@ class Reply:
     provider: str = ""
     stop_reason: str = ""
     usage: Dict[str, Any] = field(default_factory=dict)
+    #: Guide pages the answer drew on: [{"title", "url"}].
+    sources: List[Dict[str, str]] = field(default_factory=list)
 
 
 def encode_image(path: str) -> Dict[str, str]:
@@ -175,6 +187,27 @@ class AnthropicProvider(Provider):
         if self.config.get("thinking"):
             payload["thinking"] = {"type": "adaptive"}
 
+        domains = guide_domains(self.config)
+        if domains:
+            # Restrict both tools to guide sites: answers come from walkthroughs
+            # and wikis, and nothing on screen can send Claude elsewhere.
+            payload["tools"] = [
+                {
+                    "type": WEB_SEARCH_TOOL,
+                    "name": "web_search",
+                    "max_uses": int(self.config.get("guide_max_searches", 3)),
+                    "allowed_domains": domains,
+                },
+                {
+                    "type": WEB_FETCH_TOOL,
+                    "name": "web_fetch",
+                    "max_uses": int(self.config.get("guide_max_fetches", 3)),
+                    "allowed_domains": domains,
+                    "max_content_tokens": GUIDE_PAGE_TOKENS,
+                    "citations": {"enabled": True},
+                },
+            ]
+
         if self.config.get("server_side_fallbacks", True) and supports_fallbacks(
             payload["model"]
         ):
@@ -226,11 +259,7 @@ class AnthropicProvider(Provider):
                 detail=details.get("explanation"),
             )
 
-        text = "".join(
-            block.get("text", "")
-            for block in body.get("content", [])
-            if isinstance(block, dict) and block.get("type") == "text"
-        ).strip()
+        text = _text_of(body)
 
         if not text and stop_reason == "max_tokens":
             # Thinking counts toward `max_tokens` even though its text is not
@@ -247,6 +276,7 @@ class AnthropicProvider(Provider):
             provider=self.name,
             stop_reason=stop_reason,
             usage=body.get("usage", {}) or {},
+            sources=_sources_of([body]),
         )
 
     def complete(self, system: str, messages: List[Dict[str, Any]]) -> Reply:
@@ -275,7 +305,89 @@ class AnthropicProvider(Provider):
 
         if status >= 400:
             raise _http_error(status, body, self.name)
-        return self.parse(body)
+
+        # A turn with guide lookups can pause partway (`pause_turn`). Resume
+        # by sending the paused content back unchanged as the assistant turn
+        # -- no extra user message -- plus the code-execution container the
+        # web tools' filtering ran in. Earlier paused parts may hold text too.
+        paused: List[Dict[str, Any]] = []
+        resumes = 0
+        while body.get("stop_reason") == "pause_turn" and resumes < MAX_PAUSE_RESUMES:
+            resumes += 1
+            paused.append(body)
+            payload = request["payload"]
+            payload["messages"] = payload["messages"] + [
+                {"role": "assistant", "content": body.get("content", [])}
+            ]
+            container = body.get("container")
+            if isinstance(container, dict) and container.get("id"):
+                payload["container"] = container["id"]
+            status, body = post_json(
+                request["url"], payload, request["headers"], timeout=self.timeout
+            )
+            if status >= 400:
+                raise _http_error(status, body, self.name)
+
+        reply = self.parse(body)
+        if paused:
+            reply.text = "".join(_raw_text_of(part) for part in paused + [body]).strip()
+            reply.sources = _sources_of(paused + [body])
+        return reply
+
+
+def guide_domains(config: Dict[str, Any]) -> List[str]:
+    """Sites Claude may search and read for this question, or [] when guide
+    lookups are off. Adds the host of this game's guide link if needed."""
+    if not config.get("guide_lookups"):
+        return []
+    domains = [d for d in config.get("guide_domains", []) if isinstance(d, str) and d]
+    extra = config.get("guide_extra_domain")
+    if isinstance(extra, str) and extra and not any(
+        extra == d or extra.endswith("." + d) for d in domains
+    ):
+        domains.append(extra)
+    return domains
+
+
+def _raw_text_of(body: Any) -> str:
+    """All text blocks of one response, joined untrimmed. With web lookups an
+    answer is split into several blocks around citations, and the spaces
+    between them matter."""
+    return "".join(
+        block.get("text", "")
+        for block in (body.get("content") or [])
+        if isinstance(block, dict) and block.get("type") == "text"
+    )
+
+
+def _text_of(body: Any) -> str:
+    return _raw_text_of(body).strip()
+
+
+def _sources_of(bodies: List[Any]) -> List[Dict[str, str]]:
+    """Guide pages an answer drew on: pages it read, then pages it cited."""
+    found: List[Dict[str, str]] = []
+    seen = set()
+
+    def add(url: Any, title: Any) -> None:
+        if isinstance(url, str) and url.startswith("http") and url not in seen:
+            seen.add(url)
+            found.append({"url": url, "title": title if isinstance(title, str) else ""})
+
+    for body in bodies:
+        for block in body.get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "web_fetch_tool_result":
+                result = block.get("content") or {}
+                if isinstance(result, dict) and result.get("type") == "web_fetch_result":
+                    document = result.get("content") or {}
+                    add(result.get("url"), document.get("title") if isinstance(document, dict) else "")
+            elif block.get("type") == "text":
+                for citation in block.get("citations") or []:
+                    if isinstance(citation, dict):
+                        add(citation.get("url"), citation.get("title"))
+    return found[:MAX_SOURCES]
 
 
 # ---------------------------------------------------------------------------

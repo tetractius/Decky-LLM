@@ -170,6 +170,14 @@ to answer about *that game* — the objective on screen, where you are, what to
 do next — rather than describe the picture. The panel shows the detected game.
 Turn it off in **Settings → Conversation**.
 
+**Answers can come from game guides (Claude).** Claude may search and read
+walkthroughs and wikis — IGN, Fandom, Fextralife, GameFAQs and a few others —
+when a question needs game-specific facts, and the answer lists the sites it
+used. Give a game its own guide in **Settings → Game guide**, e.g.
+`https://www.ign.com/wikis/control-resonant`, and Claude starts there. Each
+search costs about a cent from your API balance; turn it off in
+**Settings → Provider**. Details: [docs/CONFIGURATION.md § Game guides](docs/CONFIGURATION.md#game-guides).
+
 **What it costs.** Each answer shows its token count. On Claude, a quick
 question on Haiku 5.5 costs a fraction of a cent; a typed question on
 Opus 5.5 at the default low effort is around a cent or two. On this device

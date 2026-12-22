@@ -1,4 +1,4 @@
-import { formatTime, shortModelName } from "../lib/format";
+import { formatTime, shortModelName, sourcesLine } from "../lib/format";
 import type { Turn } from "../types";
 
 interface Props {
@@ -62,6 +62,11 @@ export function Transcript({ turns, compact = false }: Props) {
             >
               {turn.text}
             </div>
+            {!mine && sourcesLine(turn.sources) && (
+              <div style={{ fontSize: compact ? 10 : 11, opacity: 0.6, marginTop: 4 }}>
+                Sources: {sourcesLine(turn.sources)}
+              </div>
+            )}
           </div>
         );
       })}

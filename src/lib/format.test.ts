@@ -9,6 +9,9 @@ import {
   describeLocalStatus,
   describeTier,
   localIsBusy,
+  parseSites,
+  sourceLabel,
+  sourcesLine,
   providerLabel,
   shortModelName,
   toastPreview,
@@ -213,5 +216,31 @@ describe("describeLocalStatus", () => {
     expect(localIsBusy("downloading")).toBe(true);
     expect(localIsBusy("ready")).toBe(false);
     expect(localIsBusy("error")).toBe(false);
+  });
+});
+
+describe("sources", () => {
+  it("labels a source by its site", () => {
+    expect(sourceLabel("https://www.ign.com/wikis/control-resonant/Theater")).toBe("ign.com");
+    expect(sourceLabel("https://control.fandom.com/wiki/Boss")).toBe("control.fandom.com");
+  });
+
+  it("lists each site once", () => {
+    expect(
+      sourcesLine([
+        { url: "https://www.ign.com/wikis/a" },
+        { url: "https://www.ign.com/wikis/b" },
+        { url: "https://control.fandom.com/wiki/c" },
+      ]),
+    ).toBe("ign.com · control.fandom.com");
+    expect(sourcesLine(undefined)).toBe("");
+  });
+
+  it("parses typed site lists forgivingly", () => {
+    expect(parseSites("ign.com, https://www.Fandom.com/wiki ,game8.co")).toEqual([
+      "ign.com",
+      "www.fandom.com",
+      "game8.co",
+    ]);
   });
 });

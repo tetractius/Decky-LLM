@@ -18,7 +18,7 @@ from . import capture as capture_mod
 from . import context as context_mod
 from .errors import ConfigError
 from .log import logger
-from .providers import Reply, build_provider, encode_image
+from .providers import Reply, build_provider, encode_image, guide_domains
 from .settings import Settings
 
 #: Longest edge of the preview thumbnail sent to the UI, in pixels.
@@ -45,6 +45,8 @@ class Turn:
     context: str = ""
     #: The game a user turn was asked about, for the transcript.
     game: str = ""
+    #: Guide pages an assistant turn drew on: [{"title", "url"}].
+    sources: List[Dict[str, str]] = field(default_factory=list)
 
     def public(self) -> Dict[str, Any]:
         """The frontend-safe view: no base64, just a flag."""
@@ -55,6 +57,7 @@ class Turn:
             "createdAt": self.created_at,
             "model": self.model,
             "game": self.game,
+            "sources": self.sources,
         }
 
     def wire_text(self) -> str:
@@ -230,10 +233,23 @@ class ChatSession:
         ):
             attach_image = self._image
 
-        context = ""
+        parts: List[str] = []
         if data.get("include_context", True):
             mode = "Game Mode" if capture_mod._find_gamescope_runtime_dir() else "Desktop Mode"
-            context = context_mod.describe(game, mode)
+            parts.append(context_mod.describe(game, mode))
+        if config.get("provider") == "anthropic" and config.get("guide_lookups"):
+            guide_url = context_mod.guide_url_for(game, data.get("game_guides"))
+            if guide_url:
+                # web_fetch may only open links present in the conversation,
+                # and only on allowed sites: name the guide, allow its site.
+                config["guide_extra_domain"] = context_mod.guide_host(guide_url)
+                provider = build_provider(
+                    config, timeout=float(data.get("request_timeout", 90))
+                )
+            parts.append(
+                context_mod.describe_lookups(guide_domains(config), guide_url)
+            )
+        context = "\n".join(parts)
         self.turns.append(
             Turn(
                 role="user",
@@ -256,7 +272,12 @@ class ChatSession:
         if attach_image is not None:
             self._image_sent = True
         self.turns.append(
-            Turn(role="assistant", text=reply.text, model=reply.model or config["model"])
+            Turn(
+                role="assistant",
+                text=reply.text,
+                model=reply.model or config["model"],
+                sources=list(reply.sources),
+            )
         )
         return {
             "reply": reply.text,
@@ -265,6 +286,7 @@ class ChatSession:
             "provider": reply.provider,
             "stopReason": reply.stop_reason,
             "usage": reply.usage,
+            "sources": reply.sources,
             "history": self.history(),
         }
 

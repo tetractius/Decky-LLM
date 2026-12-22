@@ -414,3 +414,107 @@ class TestBuildProvider:
     def test_unknown_provider(self):
         with pytest.raises(ConfigError):
             build_provider({"provider": "gemini"})
+
+
+class TestGuideLookups:
+    """Claude's server-side web search / web fetch, limited to guide sites."""
+
+    BASE = {
+        "api_key": "k",
+        "model": "claude-haiku-5-5",
+        "guide_lookups": True,
+        "guide_domains": ["ign.com", "fandom.com"],
+        "guide_max_searches": 3,
+        "guide_max_fetches": 2,
+    }
+
+    def build(self, **overrides):
+        return AnthropicProvider(dict(self.BASE, **overrides)).build("SYSTEM", user())
+
+    def test_both_tools_are_limited_to_guide_sites(self):
+        tools = {t["name"]: t for t in self.build()["payload"]["tools"]}
+        assert tools["web_search"]["type"] == "web_search_20260318"
+        assert tools["web_fetch"]["type"] == "web_fetch_20260318"
+        assert tools["web_search"]["allowed_domains"] == ["ign.com", "fandom.com"]
+        assert tools["web_fetch"]["allowed_domains"] == ["ign.com", "fandom.com"]
+        assert tools["web_search"]["max_uses"] == 3
+        assert tools["web_fetch"]["max_uses"] == 2
+        assert tools["web_fetch"]["max_content_tokens"] == providers.GUIDE_PAGE_TOKENS
+        assert tools["web_fetch"]["citations"] == {"enabled": True}
+
+    def test_off_means_no_tools(self):
+        assert "tools" not in self.build(guide_lookups=False)["payload"]
+
+    def test_a_games_guide_site_is_added_unless_covered(self):
+        tools = self.build(guide_extra_domain="game8.co")["payload"]["tools"]
+        assert tools[0]["allowed_domains"] == ["ign.com", "fandom.com", "game8.co"]
+        covered = self.build(guide_extra_domain="control.fandom.com")["payload"]["tools"]
+        assert covered[0]["allowed_domains"] == ["ign.com", "fandom.com"]
+
+    def test_a_paused_turn_is_resumed_with_its_content_and_container(self, monkeypatch):
+        calls = []
+        paused_content = [
+            {"type": "text", "text": "Checking the guide. "},
+            {"type": "server_tool_use", "id": "srv_1", "name": "web_search", "input": {"query": "x"}},
+        ]
+        responses = [
+            (200, {"stop_reason": "pause_turn", "content": paused_content, "container": {"id": "ctr_9"}}),
+            (200, {
+                "stop_reason": "end_turn",
+                "model": "claude-haiku-5-5",
+                "content": [
+                    {"type": "web_fetch_tool_result", "content": {
+                        "type": "web_fetch_result",
+                        "url": "https://www.ign.com/wikis/control-resonant/Theater",
+                        "content": {"type": "document", "title": "Theater - Control Resonant Wiki"},
+                    }},
+                    {"type": "text", "text": "Go to the projection booth.",
+                     "citations": [{"type": "char_location", "document_title": "x"}]},
+                ],
+            }),
+        ]
+
+        def fake_post(url, payload, headers, timeout=90.0, context=None):
+            calls.append({"messages": list(payload["messages"]), "container": payload.get("container")})
+            return responses[len(calls) - 1]
+
+        monkeypatch.setattr(providers, "post_json", fake_post)
+        reply = AnthropicProvider(dict(self.BASE)).complete("SYSTEM", user())
+
+        assert len(calls) == 2
+        resumed = calls[1]["messages"]
+        assert resumed[-1] == {"role": "assistant", "content": paused_content}, (
+            "paused content goes back unchanged, with no extra user message"
+        )
+        assert calls[1]["container"] == "ctr_9"
+        assert reply.text == "Checking the guide. Go to the projection booth."
+        assert reply.sources == [
+            {"url": "https://www.ign.com/wikis/control-resonant/Theater",
+             "title": "Theater - Control Resonant Wiki"}
+        ]
+
+    def test_resumes_are_capped(self, monkeypatch):
+        calls = []
+
+        def fake_post(url, payload, headers, timeout=90.0, context=None):
+            calls.append(1)
+            return 200, {"stop_reason": "pause_turn", "content": [{"type": "text", "text": "."}]}
+
+        monkeypatch.setattr(providers, "post_json", fake_post)
+        AnthropicProvider(dict(self.BASE)).complete("SYSTEM", user())
+        assert len(calls) == 1 + providers.MAX_PAUSE_RESUMES
+
+    def test_cited_search_results_become_sources(self):
+        reply = AnthropicProvider({}).parse({
+            "stop_reason": "end_turn",
+            "content": [
+                {"type": "text", "text": "Use the fire weapon.", "citations": [
+                    {"type": "web_search_result_location", "url": "https://control.fandom.com/wiki/Boss",
+                     "title": "Boss | Control Wiki"},
+                    {"type": "web_search_result_location", "url": "https://control.fandom.com/wiki/Boss",
+                     "title": "duplicate"},
+                ]},
+            ],
+        })
+        assert reply.text == "Use the fire weapon."
+        assert reply.sources == [{"url": "https://control.fandom.com/wiki/Boss", "title": "Boss | Control Wiki"}]

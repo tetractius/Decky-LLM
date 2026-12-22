@@ -133,11 +133,86 @@ class TestChatContext:
     def test_context_can_be_turned_off(self, session, monkeypatch):
         provider = FakeProvider()
         monkeypatch.setattr(chat_mod, "build_provider", lambda *a, **k: provider)
-        session.settings.update({"include_context": False})
+        session.settings.update(
+            {"include_context": False, "anthropic": {"guide_lookups": False}}
+        )
 
         session.ask("What am I looking at?", "fast", self.GAME)
 
         assert provider.calls[0]["messages"][-1]["text"] == "What am I looking at?"
+
+    def test_without_game_context_guide_instructions_still_go(self, session, monkeypatch):
+        # They say nothing about the player or device, so they don't depend on
+        # include_context.
+        provider = FakeProvider()
+        monkeypatch.setattr(chat_mod, "build_provider", lambda *a, **k: provider)
+        session.settings.update({"include_context": False})
+
+        session.ask("What am I looking at?", "fast", self.GAME)
+
+        sent = provider.calls[0]["messages"][-1]["text"]
+        assert sent.startswith("Game guides:")
+        assert "Device:" not in sent and "Destiny 2" not in sent
+
+
+class TestGuides:
+    GAME = {"name": "Control Resonant", "appid": 2222220, "steam": True}
+    URL = "https://www.ign.com/wikis/control-resonant"
+
+    def capture(self, monkeypatch):
+        seen = []
+
+        def fake_build(config, timeout=90.0):
+            seen.append(config)
+            return FakeProvider()
+
+        monkeypatch.setattr(chat_mod, "build_provider", fake_build)
+        return seen
+
+    def test_the_games_guide_is_named_and_its_site_allowed(self, session, monkeypatch):
+        seen = self.capture(monkeypatch)
+        session.settings.update({"game_guides": {"control resonant": self.URL}})
+
+        session.ask("Where do I go?", "fast", self.GAME)
+
+        config = seen[-1]
+        assert config["guide_extra_domain"] == "ign.com"
+        assert f"Guide for this game: {self.URL}" in session.turns[0].context
+        assert "web_search and web_fetch" in session.turns[0].context
+
+    def test_no_guide_link_means_search_only(self, session, monkeypatch):
+        self.capture(monkeypatch)
+        session.ask("Where do I go?", "fast", self.GAME)
+        assert "Guide for this game" not in session.turns[0].context
+        assert "ign.com" in session.turns[0].context
+
+    def test_lookups_are_claude_only(self, session, monkeypatch):
+        self.capture(monkeypatch)
+        session.settings.update({"provider": "ollama"})
+        session.ask("Where do I go?", None, self.GAME)
+        assert "Game guides" not in session.turns[0].context
+
+    def test_sources_reach_the_transcript(self, session, monkeypatch):
+        class WithSources(FakeProvider):
+            def complete(self, system, messages):
+                reply = super().complete(system, messages)
+                reply.sources = [{"url": TestGuides.URL, "title": "Control Resonant Wiki"}]
+                return reply
+
+        monkeypatch.setattr(chat_mod, "build_provider", lambda *a, **k: WithSources())
+        result = session.ask("Where do I go?", "fast", self.GAME)
+        assert result["sources"][0]["url"] == self.URL
+        assert session.history()[1]["sources"][0]["title"] == "Control Resonant Wiki"
+
+    @pytest.mark.parametrize(
+        "url,host",
+        [
+            ("https://www.ign.com/wikis/control-resonant", "ign.com"),
+            ("https://control.fandom.com/wiki/Theater", "control.fandom.com"),
+        ],
+    )
+    def test_guide_host(self, url, host):
+        assert ctx.guide_host(url) == host
 
 
 class TestPromptUpgrade:

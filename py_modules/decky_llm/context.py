@@ -15,7 +15,7 @@ from __future__ import annotations
 import functools
 import os
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 DMI_DIR = "/sys/devices/virtual/dmi/id"
 OS_RELEASE = "/etc/os-release"
@@ -126,6 +126,40 @@ def describe(game: Any, mode: Optional[str] = None) -> str:
     if mode:
         device += f", {mode}"
     lines.append(device)
+    return "\n".join(lines)
+
+
+def guide_url_for(game: Any, guides: Any) -> str:
+    """This game's guide link from settings, matched case-insensitively."""
+    cleaned = _clean_game(game)
+    if not cleaned or not isinstance(guides, dict):
+        return ""
+    wanted = cleaned["name"].casefold()
+    for name, url in guides.items():
+        if isinstance(name, str) and name.strip().casefold() == wanted and isinstance(url, str):
+            return url.strip()
+    return ""
+
+
+def guide_host(url: str) -> str:
+    """`https://www.ign.com/wikis/x` -> `ign.com`, for allowed_domains."""
+    from urllib.parse import urlparse
+
+    host = (urlparse(url).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def describe_lookups(domains: List[str], guide_url: str = "") -> str:
+    """How Claude should use guide lookups, for the context block."""
+    lines = [
+        "Game guides: you can search and read these sites with web_search and "
+        f"web_fetch: {', '.join(domains)}. Look things up for game-specific facts "
+        "you are not sure of -- quest steps, puzzle solutions, where to go, item "
+        "and enemy details -- rather than guessing. Skip lookups when the "
+        "screenshot and what you know already answer the question.",
+    ]
+    if guide_url:
+        lines.append(f"Guide for this game: {guide_url} -- start there.")
     return "\n".join(lines)
 
 

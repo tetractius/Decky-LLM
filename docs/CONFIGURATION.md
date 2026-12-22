@@ -29,6 +29,39 @@ so this works across models and even across providers.
 the three levels, so a typo in any of them shows up there rather than on your
 first quick question.
 
+## Game guides
+
+With **Claude**, answers can draw on walkthroughs and wikis. When
+`anthropic.guide_lookups` is on (the default), each request gives Claude
+Anthropic's server-side **web search** and **web fetch** tools, limited to
+`guide_domains`. Claude decides when a question needs them: "where do I go
+next?" usually does, "translate this" doesn't. The sites it read show under
+the answer ("Sources: ign.com").
+
+**A guide per game.** Give a game a starting point and Claude reads it first:
+
+```json
+"game_guides": { "Control Resonant": "https://www.ign.com/wikis/control-resonant" }
+```
+
+Set it in **Settings → Game guide** while the game is running (the field is
+named after it), or in `settings.json` over SSH — easier than typing a link
+with a gamepad. The key is the name Steam shows; case does not matter. The
+link's site is allowed automatically even if it isn't in `guide_domains`.
+
+**Cost.** Each search costs $10 per 1,000 searches (one cent each) on top of
+tokens; reading a page costs only the tokens of what is read, capped at about
+8,000 per page. Both come out of the same API balance as everything else. The
+per-question caps bound the worst case: 3 searches are 3 cents, and 3 full
+pages are about 24,000 input tokens — a quarter of a cent on Haiku 5.5, about
+10 cents on Opus 5.5. Most questions use fewer.
+
+**Waiting.** A question that looks things up takes a few seconds longer.
+
+**Claude only.** The web tools run on Anthropic's servers; OpenAI's
+chat-completions API, llama.cpp and Ollama have no equivalent the plugin can
+use, so for them `guide_lookups` does nothing.
+
 ## Quick questions
 
 | Setting | Default | Notes |
@@ -60,6 +93,9 @@ forth without re-entering anything.
 | `thinking` | `off` | Sends `thinking: {type: "adaptive"}` explicitly. Claude Opus 5.5 thinks either way; this only changes older models (Opus 4.8 / 4.7) that don't think unless asked. |
 | `effort` | `low` | `low` · `medium` · `high` · `xhigh` · `max`. The main speed/quality dial. `low` suits mid-game questions; try `medium` for harder ones. |
 | `server_side_fallbacks` | `on` | See below. Never sent for Haiku, which has no server-side fallback. |
+| `guide_lookups` | `on` | Let Claude search and read game guides. See [Game guides](#game-guides). |
+| `guide_domains` | IGN, Fandom, Fextralife, GameFAQs, Game8, PowerPyx | Sites it may use: plain hostnames, subdomains included. |
+| `guide_max_searches` / `guide_max_fetches` | `3` / `3` | Per-question caps on searches and page reads (1–10). |
 | `base_url` | `https://api.anthropic.com` | Change only for a proxy. |
 
 **Effort, not the thinking toggle, controls speed.** Claude Opus 5.5 rejects

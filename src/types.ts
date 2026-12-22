@@ -54,6 +54,12 @@ export interface AnthropicSettings {
   thinking: boolean;
   effort: "low" | "medium" | "high" | "xhigh" | "max";
   server_side_fallbacks: boolean;
+  /** Let Claude search and read guide sites (server-side web tools). */
+  guide_lookups: boolean;
+  /** Sites it may use, as plain hostnames. */
+  guide_domains: string[];
+  guide_max_searches: number;
+  guide_max_fetches: number;
 }
 
 /** OpenAI, llama.cpp and Ollama all share this shape. */
@@ -121,6 +127,8 @@ export interface PluginSettings {
   chat_tier: Tier;
   /** Send the running game, playtime, device and OS with each question. */
   include_context: boolean;
+  /** A guide link per game, keyed by the name Steam reports. */
+  game_guides: Record<string, string>;
   history_limit: number;
   resend_image_each_turn: boolean;
   request_timeout: number;
@@ -156,6 +164,13 @@ export interface Turn {
   model: string;
   /** The game a user turn was asked about; empty when unknown. */
   game: string;
+  /** Guide pages an answer drew on. */
+  sources?: Source[];
+}
+
+export interface Source {
+  url: string;
+  title: string;
 }
 
 export interface Screenshot {
@@ -181,6 +196,7 @@ export interface AskResult {
   tier: Tier;
   provider: string;
   stopReason: string;
+  sources?: Source[];
   usage: Usage;
   history: Turn[];
   /** Present only for `capture_and_ask`. */
