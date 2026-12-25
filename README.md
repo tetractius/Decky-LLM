@@ -144,6 +144,31 @@ OpenAI or a self-hosted server, set the three levels to whatever models you
 have — or the same model on all three. **On this device** runs one model for
 all three.
 
+### Setting up Claude Code (to use your Claude plan)
+
+Only needed for the **Claude Code (your subscription)** provider. Two ways:
+
+**From the plugin.** **Settings → Provider → Claude Code (your subscription)**
+checks for Claude Code by itself. If it's missing, **Install Claude Code**
+runs Anthropic's official installer for your user (no password needed, about
+a minute). Then **Sign in (experimental)** opens Anthropic's sign-in page in
+Steam's browser. If sign-in finishes there, the status turns green. If the
+page shows a code to paste instead, use the terminal steps below: the plugin
+deliberately never handles sign-in codes or your login.
+
+**From a terminal** (over SSH, or Konsole in Desktop Mode) — always works:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash   # installs ~/.local/bin/claude
+claude auth login                                # prints a sign-in link
+```
+
+Open the printed link in any browser (your phone is fine), sign in with your
+Claude account, copy the code the page shows, and paste it at the
+`Paste code here if prompted >` prompt. You should see `Login successful`.
+Then tap **Check Claude Code** in the plugin. Run `claude auth login` again
+whenever the sign-in expires; `claude auth status --text` shows when.
+
 ## 3. Use it
 
 `···` → plug icon → **Decky LLM**.

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ButtonItem,
   DialogButton,
+  Navigation,
   DropdownItem,
   Focusable,
   PanelSection,
@@ -995,8 +996,9 @@ function ClaudeCodeFields({
   const [status, setStatus] = useState<ClaudeCodeStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
 
-  const check = async () => {
+  const check = useCallback(async () => {
     setChecking(true);
     setError(null);
     try {
@@ -1006,34 +1008,113 @@ function ClaudeCodeFields({
     } finally {
       setChecking(false);
     }
+  }, []);
+
+  useEffect(() => {
+    void check();
+  }, [check]);
+
+  // While installing or waiting for sign-in, re-check every few seconds.
+  const waiting = Boolean(status?.install.running) || (signingIn && !status?.signedIn);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => void check(), 3000);
+    return () => clearTimeout(timer);
+  }, [waiting, status, check]);
+  useEffect(() => {
+    if (status?.signedIn || (status && !status.login.running)) setSigningIn(false);
+  }, [status]);
+
+  const install = async () => {
+    setError(null);
+    try {
+      await api.claudeCodeInstall();
+      await check();
+    } catch (err) {
+      setError(err instanceof ApiError ? describeError(err) : String(err));
+    }
+  };
+
+  const signIn = async () => {
+    setError(null);
+    try {
+      const job = await api.claudeCodeLogin();
+      if (!job.url) {
+        setError("Claude Code did not print a sign-in link. Sign in in a terminal: claude auth login");
+        return;
+      }
+      setSigningIn(true);
+      // Anthropic's own sign-in page, in Steam's browser on this device.
+      Navigation.NavigateToExternalWeb(job.url);
+    } catch (err) {
+      setError(err instanceof ApiError ? describeError(err) : String(err));
+    }
+  };
+
+  const summary = (): string => {
+    if (!status) return "";
+    if (status.install.running) return "Installing Claude Code… (about a minute, no progress shown)";
+    if (!status.installed)
+      return status.install.ok === false
+        ? `Install failed:\n${(status.install.output ?? "").slice(-300)}`
+        : "Claude Code is not installed on this device.";
+    const who = status.signedIn ? "Signed in" : "Not signed in";
+    return `${status.version || "Installed"} · ${who}\n${status.signedIn ? status.auth : ""}`.trim();
   };
 
   return (
     <>
       <PanelSectionRow>
         <div style={{ fontSize: 12, opacity: 0.75, lineHeight: 1.4 }}>
-          Runs Claude Code on this device with your own Claude plan, instead of an
-          API key. Install it and sign in once in Desktop Mode:
-          curl -fsSL https://claude.ai/install.sh | bash, then claude auth login.
-          Answers take 20-40 seconds. The plugin never touches your login.
+          Runs Claude Code on this device with your own Claude plan instead of an API
+          key. Answers take 20-40 seconds. The plugin never reads your login.
         </div>
       </PanelSectionRow>
+      {(status || error) && (
+        <PanelSectionRow>
+          <div
+            style={{
+              fontSize: 12,
+              whiteSpace: "pre-wrap",
+              color: error || !status?.installed || !status?.signedIn ? "#ff8080" : "#8fd18f",
+            }}
+          >
+            {error ?? summary()}
+          </div>
+        </PanelSectionRow>
+      )}
+      {status && !status.installed && !status.install.running && (
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={install}>
+            <FaPlay style={{ marginRight: 8 }} />
+            Install Claude Code
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+      {status?.installed && !status.signedIn && (
+        <>
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={signingIn} onClick={signIn}>
+              <FaPlay style={{ marginRight: 8 }} />
+              Sign in (experimental)
+            </ButtonItem>
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <div style={{ fontSize: 11, opacity: 0.75, lineHeight: 1.4 }}>
+              Opens Anthropic's sign-in page in Steam's browser. If it finishes by
+              itself, this turns green. If the page shows a code to paste instead,
+              run claude auth login over SSH or in Desktop Mode and paste it there:
+              the plugin does not handle sign-in codes.
+            </div>
+          </PanelSectionRow>
+        </>
+      )}
       <PanelSectionRow>
-        <ButtonItem layout="below" disabled={checking} onClick={check}>
+        <ButtonItem layout="below" disabled={checking} onClick={() => void check()}>
           {checking ? <Spinner style={{ height: 16, marginRight: 8 }} /> : <FaFlask style={{ marginRight: 8 }} />}
           Check Claude Code
         </ButtonItem>
       </PanelSectionRow>
-      {(status || error) && (
-        <PanelSectionRow>
-          <div style={{ fontSize: 11, opacity: 0.85, whiteSpace: "pre-wrap", color: error || !status?.installed ? "#ff8080" : undefined }}>
-            {error ??
-              (status?.installed
-                ? `${status.version || "installed"} at ${status.path}\n${status.auth || "Sign-in status unknown"}`
-                : status?.detail)}
-          </div>
-        </PanelSectionRow>
-      )}
       <TierModelsEditor
         models={config.models}
         choices={["haiku", "sonnet", "opus"]}

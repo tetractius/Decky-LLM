@@ -27,8 +27,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
+import threading
+import time
 from typing import Any, Dict, List, Optional
 
 from .capture import host_env
@@ -127,17 +130,139 @@ def _run(cmd: List[str], prompt: Optional[str], cwd: str, timeout: float) -> sub
 
 
 def status(configured: str = "") -> Dict[str, Any]:
-    """Is Claude Code installed and signed in? Backs "Check Claude Code"."""
+    """Is Claude Code installed and signed in? Backs "Check Claude Code".
+
+    `claude auth status` exits 0 when signed in and 1 when not, so the plugin
+    learns the state without reading any secret.
+    """
     path = find_claude(configured)
+    base = {"installed": False, "path": None, "version": "", "signedIn": False, "auth": "",
+            "detail": INSTALL_HINT, "install": INSTALLER.snapshot(), "login": LOGIN.snapshot()}
     if not path:
-        return {"installed": False, "path": None, "version": "", "auth": "", "detail": INSTALL_HINT}
+        return base
     try:
         version = _run([path, "--version"], None, _workdir(), 20).stdout.strip()
         auth = _run([path, "auth", "status", "--text"], None, _workdir(), 20)
-        auth_text = (auth.stdout or auth.stderr).strip()
     except (OSError, subprocess.SubprocessError) as exc:
-        return {"installed": True, "path": path, "version": "", "auth": "", "detail": str(exc)}
-    return {"installed": True, "path": path, "version": version, "auth": auth_text[:600], "detail": None}
+        return {**base, "installed": True, "path": path, "detail": str(exc)}
+    return {
+        **base,
+        "installed": True,
+        "path": path,
+        "version": version,
+        "signedIn": auth.returncode == 0,
+        "auth": (auth.stdout or auth.stderr).strip()[:600],
+        "detail": None if auth.returncode == 0 else LOGIN_HINT,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Installing and signing in from the panel
+
+#: Anthropic's official installer, exactly as their docs give it. It installs
+#: for the current user (~/.local/bin/claude) and needs no sudo.
+INSTALL_COMMAND = "curl -fsSL https://claude.ai/install.sh | bash"
+_SIGN_IN_URL = re.compile(r"https://claude\.ai/oauth/authorize\S+")
+
+
+class _Job:
+    """A background job whose state the panel polls."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.state: Dict[str, Any] = {"running": False, "ok": None, "output": "", "url": None}
+        self.process: Optional[subprocess.Popen] = None
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return dict(self.state)
+
+    def update(self, **changes: Any) -> None:
+        with self._lock:
+            self.state.update(changes)
+
+    def append(self, text: str) -> None:
+        with self._lock:
+            self.state["output"] = (self.state["output"] + text)[-2000:]
+
+
+INSTALLER = _Job()
+LOGIN = _Job()
+
+
+def install() -> Dict[str, Any]:
+    """Run Anthropic's installer in the background. Returns at once."""
+    if INSTALLER.snapshot()["running"]:
+        return INSTALLER.snapshot()
+    INSTALLER.update(running=True, ok=None, output="")
+
+    def work() -> None:
+        try:
+            proc = subprocess.run(
+                ["bash", "-c", INSTALL_COMMAND],
+                capture_output=True, text=True, timeout=900, cwd=_workdir(), env=claude_env(),
+                check=False,
+            )
+            INSTALLER.append((proc.stdout + proc.stderr).strip())
+            INSTALLER.update(ok=proc.returncode == 0 and find_claude() is not None)
+        except (OSError, subprocess.SubprocessError) as exc:
+            INSTALLER.append(str(exc))
+            INSTALLER.update(ok=False)
+        finally:
+            INSTALLER.update(running=False)
+
+    threading.Thread(target=work, daemon=True).start()
+    return INSTALLER.snapshot()
+
+
+def login_start(configured: str = "", wait: float = 20.0) -> Dict[str, Any]:
+    """Start `claude auth login` and return the sign-in link it prints.
+
+    The panel opens that link in Steam's browser. If the page sends the
+    browser back to Claude Code's localhost callback, sign-in completes by
+    itself. The plugin never writes to the process or reads any credential:
+    if Anthropic's page shows a code to paste instead, the player finishes in
+    a terminal -- relaying it would mean handling a credential.
+    """
+    path = find_claude(configured)
+    if not path:
+        raise ConfigError("Claude Code is not installed on this device.", detail=INSTALL_HINT)
+    login_cancel()
+    env = claude_env()
+    env["BROWSER"] = "true"  # don't try to open a desktop browser; print the link
+    proc = subprocess.Popen(
+        [path, "auth", "login"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, cwd=_workdir(), env=env,
+    )
+    LOGIN.process = proc
+    LOGIN.update(running=True, ok=None, output="", url=None)
+
+    def read() -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            LOGIN.append(line)
+            match = _SIGN_IN_URL.search(line)
+            if match and not LOGIN.snapshot()["url"]:
+                LOGIN.update(url=match.group(0))
+        code = proc.wait()
+        LOGIN.update(running=False, ok=code == 0 and "successful" in LOGIN.snapshot()["output"].lower())
+
+    threading.Thread(target=read, daemon=True).start()
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline and not LOGIN.snapshot()["url"] and LOGIN.snapshot()["running"]:
+        time.sleep(0.2)
+    snapshot = LOGIN.snapshot()
+    # The output may echo the link; the panel only needs it in `url`.
+    return {"running": snapshot["running"], "ok": snapshot["ok"], "url": snapshot["url"]}
+
+
+def login_cancel() -> None:
+    proc = LOGIN.process
+    if proc is not None and proc.poll() is None:
+        proc.kill()
+    LOGIN.process = None
+    LOGIN.update(running=False)
 
 
 def _parse_output(stdout: str) -> Optional[Dict[str, Any]]:

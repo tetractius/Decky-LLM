@@ -50,12 +50,22 @@ export interface ClaudeCodeSettings {
   timeout: number;
 }
 
+export interface ClaudeCodeJob {
+  running: boolean;
+  ok: boolean | null;
+  output?: string;
+  url?: string | null;
+}
+
 export interface ClaudeCodeStatus {
   installed: boolean;
   path: string | null;
   version: string;
+  signedIn: boolean;
   auth: string;
   detail: string | null;
+  install: ClaudeCodeJob;
+  login: ClaudeCodeJob;
 }
 
 export type CaptureStrategy =

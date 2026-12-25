@@ -171,6 +171,21 @@ class Plugin:
         return await off_thread(self.chat.capture_and_ask, question, tier, game, lookup)
 
     @result
+    async def claude_code_install(self) -> Dict[str, Any]:
+        return claude_code.install()
+
+    @result
+    async def claude_code_login(self) -> Dict[str, Any]:
+        return await off_thread(
+            claude_code.login_start, self.settings.data.get("claudecode", {}).get("path", "")
+        )
+
+    @result
+    async def claude_code_login_cancel(self) -> Dict[str, Any]:
+        claude_code.login_cancel()
+        return {"running": False}
+
+    @result
     async def claude_code_status(self) -> Dict[str, Any]:
         return await off_thread(
             claude_code.status, self.settings.data.get("claudecode", {}).get("path", "")

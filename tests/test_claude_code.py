@@ -25,7 +25,20 @@ mode = os.environ.get("FAKE_MODE", "ok")
 if args[:1] == ["--version"]:
     print("2.1.360 (Claude Code)"); sys.exit(0)
 if args[:2] == ["auth", "status"]:
+    if os.environ.get("FAKE_MODE") == "signed_out":
+        print("Not signed in"); sys.exit(1)
     print("Signed in with Claude Max\nSign-in ends: 2027-01-30"); sys.exit(0)
+if args[:2] == ["auth", "login"]:
+    print("Opening browser to sign in...", flush=True)
+    print("If the browser didn't open, visit:", flush=True)
+    print("https://claude.ai/oauth/authorize?code=true&state=abc", flush=True)
+    if os.environ.get("FAKE_MODE") == "callback":
+        print("Login successful.", flush=True); sys.exit(0)
+    print("Paste code here if prompted > ", flush=True)
+    got = sys.stdin.readline()
+    with open(os.environ["FAKE_LOG"], "a") as fh:
+        fh.write(json.dumps({"login_stdin": got}) + "\n")
+    sys.exit(1)
 stdin = sys.stdin.read()
 with open(os.environ["FAKE_LOG"], "a") as fh:
     fh.write(json.dumps({"args": args, "stdin": stdin, "cwd": os.getcwd(),
@@ -260,3 +273,55 @@ class TestChatIntegration:
         call = fake_claude["calls"]()[0]
         assert arg(call["args"], "--tools") == "Read"
         assert "Game guides" not in call["stdin"]
+
+
+class TestSetupFromThePanel:
+    def test_status_knows_signed_out_from_the_exit_code(self, fake_claude, monkeypatch):
+        monkeypatch.setenv("FAKE_MODE", "signed_out")
+        result = claude_code.status(fake_claude["path"])
+        assert result["installed"] is True
+        assert result["signedIn"] is False
+        assert "claude auth login" in result["detail"]
+
+    def test_signed_in(self, fake_claude):
+        assert claude_code.status(fake_claude["path"])["signedIn"] is True
+
+    def test_sign_in_returns_the_link_and_never_writes_to_claude(self, fake_claude):
+        result = claude_code.login_start(fake_claude["path"], wait=10)
+        try:
+            assert result["url"] == "https://claude.ai/oauth/authorize?code=true&state=abc"
+            assert result["running"] is True
+        finally:
+            claude_code.login_cancel()
+        # Killed while waiting for a code: nothing was ever written to stdin.
+        assert not any("login_stdin" in c and c["login_stdin"] for c in fake_claude["calls"]())
+
+    def test_sign_in_completes_by_itself_via_the_callback(self, fake_claude, monkeypatch):
+        import time
+
+        monkeypatch.setenv("FAKE_MODE", "callback")
+        claude_code.login_start(fake_claude["path"], wait=10)
+        for _ in range(50):
+            if not claude_code.LOGIN.snapshot()["running"]:
+                break
+            time.sleep(0.1)
+        assert claude_code.LOGIN.snapshot()["ok"] is True
+
+    def test_install_runs_the_official_command_in_the_background(self, fake_claude, monkeypatch, tmp_path):
+        import time
+
+        script = tmp_path / "fake-install.sh"
+        script.write_text("echo 'Claude Code successfully installed!'\n")
+        monkeypatch.setattr(claude_code, "INSTALL_COMMAND", f"bash {script}")
+        monkeypatch.setattr(claude_code, "find_claude", lambda configured="": fake_claude["path"])
+        claude_code.install()
+        for _ in range(50):
+            if not claude_code.INSTALLER.snapshot()["running"]:
+                break
+            time.sleep(0.1)
+        state = claude_code.INSTALLER.snapshot()
+        assert state["ok"] is True
+        assert "successfully installed" in state["output"]
+
+    def test_the_install_command_is_anthropics_own(self):
+        assert claude_code.INSTALL_COMMAND == "curl -fsSL https://claude.ai/install.sh | bash"

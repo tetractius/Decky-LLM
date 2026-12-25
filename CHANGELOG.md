@@ -14,7 +14,9 @@
   handheld with your own Claude plan instead of an API key: the screenshot is
   read from disk, only Read / WebSearch / WebFetch are available (connectors
   such as Gmail are removed), follow-ups resume the session, and the plugin
-  never touches the login. **Check Claude Code** shows version and sign-in.
+  never touches the login. **Check Claude Code** shows version and sign-in;
+  **Install Claude Code** runs Anthropic's official installer, and **Sign in
+  (experimental)** opens Anthropic's sign-in page in Steam's browser.
 - **Game guides are shared by both Claude providers**, prefer listed sites
   rather than restrict to them (switchable), and each quick question can opt
   out of lookups (*Translate* does by default).
