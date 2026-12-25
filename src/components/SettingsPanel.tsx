@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ButtonItem,
   DialogButton,
+  Navigation,
   DropdownItem,
   Focusable,
   PanelSection,
@@ -23,7 +24,9 @@ import {
 } from "react-icons/fa";
 
 import { ApiError, api } from "../api";
+import { runningGame } from "../runningGame";
 import {
+  parseSites,
   activeModels,
   describeError,
   describeLocalStatus,
@@ -39,6 +42,9 @@ import {
   TIERS,
   type CaptureDiagnostics,
   type CaptureStrategy,
+  type ClaudeCodeSettings,
+  type ClaudeCodeStatus,
+  type GuidesSettings,
   type LocalSettings,
   type LocalStatus,
   type OpenAISettings,
@@ -186,6 +192,8 @@ export function SettingsPanel() {
       openai: { ...draft.openai, ...(patch.openai ?? {}) },
       llamacpp: { ...draft.llamacpp, ...(patch.llamacpp ?? {}) },
       local: { ...draft.local, ...(patch.local ?? {}) },
+      claudecode: { ...draft.claudecode, ...(patch.claudecode ?? {}) },
+      guides: { ...draft.guides, ...(patch.guides ?? {}) },
       ollama: { ...draft.ollama, ...(patch.ollama ?? {}) },
       capture: { ...draft.capture, ...(patch.capture ?? {}) },
     } as PluginSettings);
@@ -204,10 +212,15 @@ export function SettingsPanel() {
       quick_questions: draft.quick_questions
         .map((q) => ({ ...q, question: q.question.trim() }))
         .filter((q) => q.question),
+      game_guides: Object.fromEntries(
+        Object.entries(draft.game_guides).map(([game, url]) => [game, url.trim()]),
+      ),
       anthropic: withoutMask(draft.anthropic),
       openai: withoutMask(draft.openai),
       llamacpp: withoutMask(draft.llamacpp),
       local: draft.local,
+      claudecode: draft.claudecode,
+      guides: draft.guides,
       ollama: withoutMask(draft.ollama),
       capture: draft.capture,
     });
@@ -341,6 +354,14 @@ export function SettingsPanel() {
               />
             </PanelSectionRow>
           </>
+        )}
+
+        {provider === "claudecode" && (
+          <ClaudeCodeFields
+            config={draft.claudecode}
+            onPick={(models) => apply({ claudecode: { models } })}
+            onEdit={(patch) => edit({ claudecode: patch })}
+          />
         )}
 
         {provider === "openai" && (
@@ -479,6 +500,17 @@ export function SettingsPanel() {
         )}
       </PanelSection>
 
+      <GameGuideSection
+        settings={draft.guides}
+        guides={draft.game_guides}
+        claude={provider === "anthropic" || provider === "claudecode"}
+        onApply={(guides) => apply({ guides })}
+        onEditSettings={(guides) => edit({ guides })}
+        onEdit={(game_guides) => edit({ game_guides })}
+        onSave={saveDraft}
+        busy={busy}
+      />
+
       <PanelSection title="Quick questions">
         <PanelSectionRow>
           <ToggleField
@@ -514,7 +546,7 @@ export function SettingsPanel() {
                 edit({
                   quick_questions: [
                     ...draft.quick_questions,
-                    { question: "", tier: "fast" },
+                    { question: "", tier: "fast", lookup: true },
                   ],
                 })
               }
@@ -718,6 +750,13 @@ function QuickQuestionRow({
               onChange={(option) => onChange({ ...preset, tier: option.data as Tier })}
             />
           </div>
+          <div style={{ width: 110 }}>
+            <ToggleField
+              label="Look up"
+              checked={preset.lookup}
+              onChange={(value) => onChange({ ...preset, lookup: value })}
+            />
+          </div>
           <DialogButton
             style={{ minWidth: 0, width: 40, padding: 0, marginBottom: 8 }}
             onClick={onRemove}
@@ -847,6 +886,270 @@ function LocalModelFields({
           step={256}
           showValue
           onChange={(value) => onEdit({ max_tokens: value })}
+        />
+      </PanelSectionRow>
+    </>
+  );
+}
+
+/** Game guides, shared by both Claude providers: whether to look things up,
+ *  which sites to prefer, and a guide link for the game running now. */
+function GameGuideSection({
+  settings,
+  guides,
+  claude,
+  onApply,
+  onEditSettings,
+  onEdit,
+  onSave,
+  busy,
+}: {
+  settings: GuidesSettings;
+  guides: Record<string, string>;
+  claude: boolean;
+  onApply: (patch: Partial<GuidesSettings>) => void;
+  onEditSettings: (patch: Partial<GuidesSettings>) => void;
+  onEdit: (guides: Record<string, string>) => void;
+  onSave: () => void;
+  busy: boolean;
+}) {
+  const game = runningGame();
+  const key = game
+    ? Object.keys(guides).find((name) => name.toLowerCase() === game.name.toLowerCase()) ??
+      game.name
+    : null;
+
+  return (
+    <PanelSection title="Game guides">
+      {!claude && (
+        <PanelSectionRow>
+          <div style={{ fontSize: 12, opacity: 0.7 }}>
+            Lookups work with Claude and Claude Code; this provider answers from the
+            screenshot alone.
+          </div>
+        </PanelSectionRow>
+      )}
+      <PanelSectionRow>
+        <ToggleField
+          label="Look things up"
+          description="Let Claude search the web and read walkthroughs and wikis for game-specific answers. Adds some seconds. With the Claude API each search costs about one cent; with Claude Code it uses your subscription."
+          checked={settings.enabled}
+          onChange={(value) => onApply({ enabled: value })}
+        />
+      </PanelSectionRow>
+      {settings.enabled && (
+        <>
+          <PanelSectionRow>
+            <TextField
+              label="Preferred sites"
+              description="Separated by commas; subdomains included."
+              value={settings.sites.join(", ")}
+              onChange={(e) => onEditSettings({ sites: parseSites(e.target.value) })}
+            />
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <ToggleField
+              label="Only use these sites"
+              description="Off: prefer them but read any relevant page (the best walkthrough is often elsewhere). On: never leave them."
+              checked={settings.only_these_sites}
+              onChange={(value) => onApply({ only_these_sites: value })}
+            />
+          </PanelSectionRow>
+        </>
+      )}
+      {game && key ? (
+        <PanelSectionRow>
+          <TextField
+            label={`Guide for ${game.name}`}
+            description="A walkthrough or wiki link, e.g. https://www.ign.com/wikis/... Claude reads it first."
+            value={guides[key] ?? ""}
+            onChange={(e) => onEdit({ ...guides, [key]: e.target.value })}
+          />
+        </PanelSectionRow>
+      ) : (
+        <PanelSectionRow>
+          <div style={{ fontSize: 12, opacity: 0.7 }}>
+            Start a game to set its guide link.
+          </div>
+        </PanelSectionRow>
+      )}
+      <PanelSectionRow>
+        <ButtonItem layout="below" disabled={busy} onClick={onSave}>
+          <FaSave style={{ marginRight: 8 }} />
+          Save guide settings
+        </ButtonItem>
+      </PanelSectionRow>
+    </PanelSection>
+  );
+}
+
+/** Claude Code on this device, with your own subscription. */
+function ClaudeCodeFields({
+  config,
+  onPick,
+  onEdit,
+}: {
+  config: ClaudeCodeSettings;
+  onPick: (models: TierModels) => void;
+  onEdit: (patch: Partial<ClaudeCodeSettings>) => void;
+}) {
+  const [status, setStatus] = useState<ClaudeCodeStatus | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+
+  const check = useCallback(async () => {
+    setChecking(true);
+    setError(null);
+    try {
+      setStatus(await api.claudeCodeStatus());
+    } catch (err) {
+      setError(err instanceof ApiError ? describeError(err) : String(err));
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void check();
+  }, [check]);
+
+  // While installing or waiting for sign-in, re-check every few seconds.
+  const waiting = Boolean(status?.install.running) || (signingIn && !status?.signedIn);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => void check(), 3000);
+    return () => clearTimeout(timer);
+  }, [waiting, status, check]);
+  useEffect(() => {
+    if (status?.signedIn || (status && !status.login.running)) setSigningIn(false);
+  }, [status]);
+
+  const install = async () => {
+    setError(null);
+    try {
+      await api.claudeCodeInstall();
+      await check();
+    } catch (err) {
+      setError(err instanceof ApiError ? describeError(err) : String(err));
+    }
+  };
+
+  const signIn = async () => {
+    setError(null);
+    try {
+      const job = await api.claudeCodeLogin();
+      if (!job.url) {
+        setError("Claude Code did not print a sign-in link. Sign in in a terminal: claude auth login");
+        return;
+      }
+      setSigningIn(true);
+      // Anthropic's own sign-in page, in Steam's browser on this device.
+      Navigation.NavigateToExternalWeb(job.url);
+    } catch (err) {
+      setError(err instanceof ApiError ? describeError(err) : String(err));
+    }
+  };
+
+  const summary = (): string => {
+    if (!status) return "";
+    if (status.install.running) return "Installing Claude Code… (about a minute, no progress shown)";
+    if (!status.installed)
+      return status.install.ok === false
+        ? `Install failed:\n${(status.install.output ?? "").slice(-300)}`
+        : "Claude Code is not installed on this device.";
+    const who = status.signedIn ? "Signed in" : "Not signed in";
+    return `${status.version || "Installed"} · ${who}\n${status.signedIn ? status.auth : ""}`.trim();
+  };
+
+  return (
+    <>
+      <PanelSectionRow>
+        <div style={{ fontSize: 12, opacity: 0.75, lineHeight: 1.4 }}>
+          Runs Claude Code on this device with your own Claude plan instead of an API
+          key. Answers take 20-40 seconds. The plugin never reads your login.
+        </div>
+      </PanelSectionRow>
+      {(status || error) && (
+        <PanelSectionRow>
+          <div
+            style={{
+              fontSize: 12,
+              whiteSpace: "pre-wrap",
+              color: error || !status?.installed || !status?.signedIn ? "#ff8080" : "#8fd18f",
+            }}
+          >
+            {error ?? summary()}
+          </div>
+        </PanelSectionRow>
+      )}
+      {status && !status.installed && !status.install.running && (
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={install}>
+            <FaPlay style={{ marginRight: 8 }} />
+            Install Claude Code
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+      {status?.installed && !status.signedIn && (
+        <>
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={signingIn} onClick={signIn}>
+              <FaPlay style={{ marginRight: 8 }} />
+              Sign in (experimental)
+            </ButtonItem>
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <div style={{ fontSize: 11, opacity: 0.75, lineHeight: 1.4 }}>
+              Opens Anthropic's sign-in page in Steam's browser. If it finishes by
+              itself, this turns green. If the page shows a code to paste instead,
+              run claude auth login over SSH or in Desktop Mode and paste it there:
+              the plugin does not handle sign-in codes.
+            </div>
+          </PanelSectionRow>
+        </>
+      )}
+      <PanelSectionRow>
+        <ButtonItem layout="below" disabled={checking} onClick={() => void check()}>
+          {checking ? <Spinner style={{ height: 16, marginRight: 8 }} /> : <FaFlask style={{ marginRight: 8 }} />}
+          Check Claude Code
+        </ButtonItem>
+      </PanelSectionRow>
+      <TierModelsEditor
+        models={config.models}
+        choices={["haiku", "sonnet", "opus"]}
+        onPick={onPick}
+        onType={(models) => onEdit({ models })}
+      />
+      <PanelSectionRow>
+        <SliderField
+          label="Max steps per question"
+          description="Reads and searches it may do before answering."
+          value={config.max_turns}
+          min={2}
+          max={20}
+          step={1}
+          showValue
+          onChange={(value) => onEdit({ max_turns: value })}
+        />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <SliderField
+          label="Timeout (seconds)"
+          value={config.timeout}
+          min={60}
+          max={600}
+          step={30}
+          showValue
+          onChange={(value) => onEdit({ timeout: value })}
+        />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <TextField
+          label="Path to claude (optional)"
+          description="Leave empty to find it automatically."
+          value={config.path}
+          onChange={(e) => onEdit({ path: e.target.value })}
         />
       </PanelSectionRow>
     </>

@@ -4,7 +4,13 @@
  * change it here too -- there is no codegen keeping them in sync.
  */
 
-export type ProviderName = "anthropic" | "openai" | "llamacpp" | "local" | "ollama";
+export type ProviderName =
+  | "anthropic"
+  | "claudecode"
+  | "openai"
+  | "llamacpp"
+  | "local"
+  | "ollama";
 
 /** Model levels. Each provider maps every level to one of its models. */
 export type Tier = "fast" | "balanced" | "best";
@@ -23,6 +29,43 @@ export interface GameInfo {
 export interface QuickQuestion {
   question: string;
   tier: Tier;
+  /** Look things up in game guides for this question (Claude providers). */
+  lookup: boolean;
+}
+
+/** Looking things up in game guides, shared by both Claude providers. */
+export interface GuidesSettings {
+  enabled: boolean;
+  sites: string[];
+  only_these_sites: boolean;
+  max_searches: number;
+  max_fetches: number;
+}
+
+/** Claude Code on this device, with your own subscription. */
+export interface ClaudeCodeSettings {
+  path: string;
+  models: TierModels;
+  max_turns: number;
+  timeout: number;
+}
+
+export interface ClaudeCodeJob {
+  running: boolean;
+  ok: boolean | null;
+  output?: string;
+  url?: string | null;
+}
+
+export interface ClaudeCodeStatus {
+  installed: boolean;
+  path: string | null;
+  version: string;
+  signedIn: boolean;
+  auth: string;
+  detail: string | null;
+  install: ClaudeCodeJob;
+  login: ClaudeCodeJob;
 }
 
 export type CaptureStrategy =
@@ -121,6 +164,10 @@ export interface PluginSettings {
   chat_tier: Tier;
   /** Send the running game, playtime, device and OS with each question. */
   include_context: boolean;
+  /** A guide link per game, keyed by the name Steam reports. */
+  game_guides: Record<string, string>;
+  guides: GuidesSettings;
+  claudecode: ClaudeCodeSettings;
   history_limit: number;
   resend_image_each_turn: boolean;
   request_timeout: number;
@@ -156,6 +203,13 @@ export interface Turn {
   model: string;
   /** The game a user turn was asked about; empty when unknown. */
   game: string;
+  /** Guide pages an answer drew on. */
+  sources?: Source[];
+}
+
+export interface Source {
+  url: string;
+  title: string;
 }
 
 export interface Screenshot {
@@ -181,6 +235,7 @@ export interface AskResult {
   tier: Tier;
   provider: string;
   stopReason: string;
+  sources?: Source[];
   usage: Usage;
   history: Turn[];
   /** Present only for `capture_and_ask`. */

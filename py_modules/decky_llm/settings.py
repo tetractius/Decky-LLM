@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import tempfile
 from typing import Any, Dict
 
@@ -58,11 +59,25 @@ PREVIOUS_DEFAULT_SYSTEM_PROMPTS = (
 TIERS = ("fast", "balanced", "best")
 
 DEFAULT_QUICK_QUESTIONS = (
-    {"question": "What am I looking at?", "tier": "fast"},
-    {"question": "What should I do next?", "tier": "fast"},
-    {"question": "How do I beat this?", "tier": "fast"},
-    {"question": "Translate the text on screen.", "tier": "fast"},
+    {"question": "What am I looking at?", "tier": "fast", "lookup": True},
+    {"question": "What should I do next?", "tier": "fast", "lookup": True},
+    {"question": "How do I beat this?", "tier": "fast", "lookup": True},
+    # Needs only the screenshot: skip lookups, answer faster.
+    {"question": "Translate the text on screen.", "tier": "fast", "lookup": False},
 )
+
+#: Guide sites Claude may search and read when guide lookups are on. Plain
+#: hostnames; subdomains are covered (fandom.com covers every wiki on it).
+DEFAULT_GUIDE_DOMAINS = (
+    "ign.com",
+    "fandom.com",
+    "fextralife.com",
+    "gamefaqs.gamespot.com",
+    "game8.co",
+    "powerpyx.com",
+)
+
+_HOSTNAME = re.compile(r"^(?=.{4,253}$)([a-z0-9-]{1,63}\.)+[a-z]{2,63}$")
 
 #: Most one-press buttons the panel will show, and the longest label allowed.
 MAX_QUICK_QUESTIONS = 8
@@ -75,6 +90,23 @@ DEFAULTS: Dict[str, Any] = {
     # Tell the model which game is running (from Steam) and on what device
     # and OS. Makes answers game-specific instead of a description of pixels.
     "include_context": True,
+    # A guide to start from, per game: {"Control Resonant": "https://..."}.
+    # Keyed by the name Steam reports; matched case-insensitively.
+    "game_guides": {},
+    # Looking things up in game guides, shared by both Claude providers: the
+    # API one (Anthropic's server-side web tools, ~1 cent per search) and
+    # Claude Code (its WebSearch / WebFetch, on your subscription).
+    "guides": {
+        "enabled": True,
+        # Preferred sites; plain hostnames, subdomains included.
+        "sites": list(DEFAULT_GUIDE_DOMAINS),
+        # Off: prefer the sites above but use any relevant page (the best
+        # walkthrough is often elsewhere). On: only these sites.
+        "only_these_sites": False,
+        # Claude API only: per-question caps on searches and page reads.
+        "max_searches": 3,
+        "max_fetches": 3,
+    },
     # Which model level typed questions and follow-ups use. Quick questions
     # carry their own level.
     "chat_tier": "best",
@@ -113,6 +145,17 @@ DEFAULTS: Dict[str, Any] = {
         # model instead of returning the refusal. Not sent for Haiku, which
         # has no server-side fallback.
         "server_side_fallbacks": True,
+    },
+    # Claude Code on this device, signed in with your own Claude subscription.
+    # The plugin runs `claude -p` per question; it never touches the login.
+    "claudecode": {
+        # Leave empty to find `claude` on PATH or in the usual install places.
+        "path": "",
+        "models": {"fast": "haiku", "balanced": "sonnet", "best": "opus"},
+        # Most agent steps (reads, searches) per question; bounds time and usage.
+        "max_turns": 8,
+        # Seconds. A question with lookups takes ~20-40 s on Haiku.
+        "timeout": 180,
     },
     "openai": {
         "api_key": "",
@@ -169,11 +212,15 @@ DEFAULTS: Dict[str, Any] = {
     },
 }
 
-PROVIDERS = ("anthropic", "openai", "llamacpp", "local", "ollama")
+PROVIDERS = ("anthropic", "claudecode", "openai", "llamacpp", "local", "ollama")
 #: Providers that work without an API key.
-KEYLESS_PROVIDERS = ("llamacpp", "local", "ollama")
+KEYLESS_PROVIDERS = ("claudecode", "llamacpp", "local", "ollama")
 #: Providers that map each model level to its own model. `local` runs one.
-TIERED_PROVIDERS = ("anthropic", "openai", "llamacpp", "ollama")
+TIERED_PROVIDERS = ("anthropic", "claudecode", "openai", "llamacpp", "ollama")
+#: Providers that take a max_tokens setting.
+TOKEN_PROVIDERS = ("anthropic", "openai", "llamacpp", "local", "ollama")
+#: Providers that can look things up in game guides.
+GUIDE_PROVIDERS = ("anthropic", "claudecode")
 CAPTURE_STRATEGIES = (
     "auto",
     "gamescopectl",
@@ -197,6 +244,19 @@ def normalize(data: Dict[str, Any]) -> Dict[str, Any]:
     - A provider with a single ``model`` and no ``models`` uses that model on
       every level.
     """
+    anthropic = data.get("anthropic")
+    if isinstance(anthropic, dict):
+        moved = {
+            "guide_lookups": "enabled",
+            "guide_domains": "sites",
+            "guide_max_searches": "max_searches",
+            "guide_max_fetches": "max_fetches",
+        }
+        for old, new in moved.items():
+            if old in anthropic:
+                guides = data.setdefault("guides", {})
+                if isinstance(guides, dict):
+                    guides.setdefault(new, anthropic.pop(old))
     if data.get("system_prompt") in PREVIOUS_DEFAULT_SYSTEM_PROMPTS:
         data["system_prompt"] = DEFAULT_SYSTEM_PROMPT
     questions = data.get("quick_questions")
@@ -205,6 +265,9 @@ def normalize(data: Dict[str, Any]) -> Dict[str, Any]:
             {"question": q, "tier": "fast"} if isinstance(q, str) else q
             for q in questions
         ]
+        for entry in data["quick_questions"]:
+            if isinstance(entry, dict):
+                entry.setdefault("lookup", True)
     for name in TIERED_PROVIDERS:
         config = data.get(name)
         if isinstance(config, dict) and "model" in config:
@@ -278,6 +341,43 @@ def validate(data: Dict[str, Any]) -> None:
             f"Pick one of: {', '.join(ANTHROPIC_EFFORTS)}."
         )
 
+    guides_cfg = data.get("guides", {})
+    domains = guides_cfg.get("sites")
+    if not isinstance(domains, list) or not 1 <= len(domains) <= 64:
+        raise ConfigError("guides.sites must list 1 to 64 sites.")
+    for domain in domains:
+        if not isinstance(domain, str) or not _HOSTNAME.match(domain):
+            raise ConfigError(
+                f"{domain!r} is not a plain site name. Use e.g. ign.com "
+                "(no https://, no path)."
+            )
+    for key in ("enabled", "only_these_sites"):
+        if not isinstance(guides_cfg.get(key), bool):
+            raise ConfigError(f"guides.{key} must be on or off.")
+    for key in ("max_searches", "max_fetches"):
+        value = guides_cfg.get(key)
+        if not isinstance(value, int) or not 1 <= value <= 10:
+            raise ConfigError(f"guides.{key} must be between 1 and 10.")
+
+    claudecode = data.get("claudecode", {})
+    if not isinstance(claudecode.get("path"), str):
+        raise ConfigError("claudecode.path must be text.")
+    turns = claudecode.get("max_turns")
+    if not isinstance(turns, int) or not 1 <= turns <= 30:
+        raise ConfigError("claudecode.max_turns must be between 1 and 30.")
+    timeout = claudecode.get("timeout")
+    if not isinstance(timeout, int) or not 30 <= timeout <= 600:
+        raise ConfigError("claudecode.timeout must be between 30 and 600 seconds.")
+
+    guides = data.get("game_guides")
+    if not isinstance(guides, dict):
+        raise ConfigError("game_guides must map game names to guide links.")
+    for game, url in guides.items():
+        if not isinstance(game, str) or not isinstance(url, str):
+            raise ConfigError("game_guides must map game names to guide links.")
+        if url and not re.match(r"^https?://[^\s/]+\.[^\s/]+(/\S*)?$", url):
+            raise ConfigError(f"The guide for {game} is not a web link: {url!r}")
+
     if data.get("chat_tier") not in TIERS:
         raise ConfigError(
             f"Unknown model level {data.get('chat_tier')!r}. "
@@ -296,6 +396,7 @@ def validate(data: Dict[str, Any]) -> None:
             isinstance(entry, dict)
             and isinstance(entry.get("question"), str)
             and entry.get("tier") in TIERS
+            and isinstance(entry.get("lookup", True), bool)
         ):
             raise ConfigError(
                 "Each quick question needs some text and a model level "
@@ -326,7 +427,7 @@ def validate(data: Dict[str, Any]) -> None:
     for name in PROVIDERS:
         config = data.get(name, {})
         max_tokens = config.get("max_tokens")
-        if not isinstance(max_tokens, int) or max_tokens <= 0:
+        if name in TOKEN_PROVIDERS and (not isinstance(max_tokens, int) or max_tokens <= 0):
             raise ConfigError(f"{name}.max_tokens must be a positive whole number.")
         if name not in TIERED_PROVIDERS:
             continue
@@ -419,8 +520,9 @@ class Settings:
             )
             for name in PROVIDERS
         }
-        # The on-device model needs nothing set up front.
+        # The on-device model and Claude Code need nothing set up here.
         redacted["_configured"]["local"] = True
+        redacted["_configured"]["claudecode"] = True
         # Its display name, so the panel can say "Gemma 4 E4B" without the
         # catalog. Read-only: never stored.
         local_model = redacted.get("local", {}).get("model")
@@ -469,6 +571,11 @@ class Settings:
         config["tier"] = tier
         if name in TIERED_PROVIDERS:
             config["model"] = (config.get("models") or {}).get(tier, "").strip()
+        # Guide settings travel with the provider config; chat may switch
+        # lookups off for a question.
+        config["guides"] = copy.deepcopy(self._data.get("guides", {}))
+        if name not in GUIDE_PROVIDERS:
+            config["guides"]["enabled"] = False
         return config
 
 

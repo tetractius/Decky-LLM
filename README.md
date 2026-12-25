@@ -78,6 +78,7 @@ Pick one:
 | Provider | What you need |
 |---|---|
 | **Claude** (Anthropic) | An API key from [console.anthropic.com](https://console.anthropic.com) |
+| **Claude Code** (your subscription) | Claude Code installed on the handheld and signed in with your Pro/Max plan. No API key or credit |
 | **OpenAI** | An API key from [platform.openai.com](https://platform.openai.com) |
 | **On this device** | Nothing — the plugin runs a small vision model on the handheld ([section 4](#4-run-a-model-on-the-handheld-itself)). Needs podman, which Bazzite and SteamOS 3.5+ include |
 | **llama.cpp** | `llama-server` running a vision model on your network, started with `--mmproj` and `--host 0.0.0.0`. No key needed |
@@ -143,6 +144,31 @@ OpenAI or a self-hosted server, set the three levels to whatever models you
 have — or the same model on all three. **On this device** runs one model for
 all three.
 
+### Setting up Claude Code (to use your Claude plan)
+
+Only needed for the **Claude Code (your subscription)** provider. Two ways:
+
+**From the plugin.** **Settings → Provider → Claude Code (your subscription)**
+checks for Claude Code by itself. If it's missing, **Install Claude Code**
+runs Anthropic's official installer for your user (no password needed, about
+a minute). Then **Sign in (experimental)** opens Anthropic's sign-in page in
+Steam's browser. If sign-in finishes there, the status turns green. If the
+page shows a code to paste instead, use the terminal steps below: the plugin
+deliberately never handles sign-in codes or your login.
+
+**From a terminal** (over SSH, or Konsole in Desktop Mode) — always works:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash   # installs ~/.local/bin/claude
+claude auth login                                # prints a sign-in link
+```
+
+Open the printed link in any browser (your phone is fine), sign in with your
+Claude account, copy the code the page shows, and paste it at the
+`Paste code here if prompted >` prompt. You should see `Login successful`.
+Then tap **Check Claude Code** in the plugin. Run `claude auth login` again
+whenever the sign-in expires; `claude auth status --text` shows when.
+
 ## 3. Use it
 
 `···` → plug icon → **Decky LLM**.
@@ -169,6 +195,23 @@ is running, your playtime in it, and your device and OS, and the model is told
 to answer about *that game* — the objective on screen, where you are, what to
 do next — rather than describe the picture. The panel shows the detected game.
 Turn it off in **Settings → Conversation**.
+
+**Answers can come from game guides (Claude).** Claude may search the web and
+read walkthroughs and wikis when a question needs game-specific facts,
+preferring IGN, Fandom, Fextralife and similar sites, and says which sites it
+used. Give a game its own guide in **Settings → Game guides**, e.g.
+`https://www.ign.com/wikis/control-resonant`, and Claude starts there. Each
+quick question has a **Look up** switch (off for *Translate*). With the
+Claude API each search costs about a cent; with Claude Code it uses your plan.
+Details: [docs/CONFIGURATION.md § Game guides](docs/CONFIGURATION.md#game-guides).
+
+**Or use your Claude plan instead of API credit.** The **Claude Code (your
+subscription)** provider runs Claude Code on the handheld, signed in with
+your own Pro/Max plan: install it and `claude auth login` once in Desktop
+Mode. Answers take 20–40 seconds and come with web lookups. For your own
+device only — see [docs/CONFIGURATION.md § Claude Code](docs/CONFIGURATION.md#claude-code-claudecode).
+
+The full chat opens at the newest message.
 
 **What it costs.** Each answer shows its token count. On Claude, a quick
 question on Haiku 5.5 costs a fraction of a cent; a typed question on

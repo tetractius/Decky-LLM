@@ -18,7 +18,7 @@ from . import capture as capture_mod
 from . import context as context_mod
 from .errors import ConfigError
 from .log import logger
-from .providers import Reply, build_provider, encode_image
+from .providers import Reply, build_provider, encode_image, guide_domains
 from .settings import Settings
 
 #: Longest edge of the preview thumbnail sent to the UI, in pixels.
@@ -37,6 +37,9 @@ class Turn:
     role: str
     text: str
     image: Optional[Dict[str, str]] = None
+    #: The screenshot file behind `image`, for providers that read files
+    #: (Claude Code opens it with its Read tool).
+    image_path: Optional[str] = None
     created_at: float = field(default_factory=time.time)
     #: The model that wrote an assistant turn, so the transcript can say so.
     model: str = ""
@@ -45,6 +48,8 @@ class Turn:
     context: str = ""
     #: The game a user turn was asked about, for the transcript.
     game: str = ""
+    #: Guide pages an assistant turn drew on: [{"title", "url"}].
+    sources: List[Dict[str, str]] = field(default_factory=list)
 
     def public(self) -> Dict[str, Any]:
         """The frontend-safe view: no base64, just a flag."""
@@ -55,6 +60,7 @@ class Turn:
             "createdAt": self.created_at,
             "model": self.model,
             "game": self.game,
+            "sources": self.sources,
         }
 
     def wire_text(self) -> str:
@@ -78,6 +84,8 @@ class ChatSession:
         # One question at a time: the chat panel and the full-screen page can
         # both send, and interleaved turns would scramble the transcript.
         self._ask_lock = threading.Lock()
+        # Claude Code keeps its own conversation; follow-ups resume it.
+        self._claude_code_session: Optional[str] = None
 
     # -- state ----------------------------------------------------------
 
@@ -86,6 +94,7 @@ class ChatSession:
         self.screenshot_path = None
         self._image = None
         self._image_sent = False
+        self._claude_code_session = None
 
     def history(self) -> List[Dict[str, Any]]:
         return [turn.public() for turn in self.turns]
@@ -173,7 +182,11 @@ class ChatSession:
     # -- asking ---------------------------------------------------------
 
     def capture_and_ask(
-        self, question: str, tier: Optional[str] = None, game: Any = None
+        self,
+        question: str,
+        tier: Optional[str] = None,
+        game: Any = None,
+        lookup: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """One-press flow: grab the current frame, then ask about it.
 
@@ -184,12 +197,16 @@ class ChatSession:
         if not (question or "").strip():
             raise ConfigError("Type a question first.")
         screenshot = self.take_screenshot()
-        result = self.ask(question, tier, game)
+        result = self.ask(question, tier, game, lookup)
         result["screenshot"] = screenshot
         return result
 
     def ask(
-        self, question: str, tier: Optional[str] = None, game: Any = None
+        self,
+        question: str,
+        tier: Optional[str] = None,
+        game: Any = None,
+        lookup: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Send `question` (plus the screenshot, when appropriate) and reply.
 
@@ -206,23 +223,41 @@ class ChatSession:
             )
         try:
             self.pending = question
-            return self._ask_locked(question, tier, game)
+            return self._ask_locked(question, tier, game, lookup)
         finally:
             self.pending = None
             self._ask_lock.release()
 
     def _ask_locked(
-        self, question: str, tier: Optional[str], game: Any = None
+        self,
+        question: str,
+        tier: Optional[str],
+        game: Any = None,
+        lookup: Optional[bool] = None,
     ) -> Dict[str, Any]:
         data = self.settings.data
+        timeout = float(data.get("request_timeout", 90))
+        config = self.settings.provider_config(tier=tier)
+
+        # Guide lookups: on in settings, for a provider that can, and not
+        # switched off for this question (a quick question can opt out).
+        guides = config["guides"]
+        if lookup is False:
+            guides["enabled"] = False
+        guide_url = ""
+        if guides.get("enabled"):
+            guide_url = context_mod.guide_url_for(game, data.get("game_guides"))
+            if guide_url:
+                # Fetch tools only open links present in the conversation, and
+                # with "only these sites" only on those: name it, allow its site.
+                config["guide_extra_domain"] = context_mod.guide_host(guide_url)
+        if config.get("provider") == "claudecode":
+            config["resume_session"] = self._claude_code_session
 
         # Build the provider before touching the transcript: a missing API key
         # raises here, and leaving a stray user turn behind for that would show
         # the question in the history with no answer under it.
-        config = self.settings.provider_config(tier=tier)
-        provider = build_provider(
-            config, timeout=float(data.get("request_timeout", 90))
-        )
+        provider = build_provider(config, timeout=timeout)
 
         attach_image: Optional[Dict[str, str]] = None
         if self._image is not None and (
@@ -230,16 +265,23 @@ class ChatSession:
         ):
             attach_image = self._image
 
-        context = ""
+        parts: List[str] = []
         if data.get("include_context", True):
             mode = "Game Mode" if capture_mod._find_gamescope_runtime_dir() else "Desktop Mode"
-            context = context_mod.describe(game, mode)
+            parts.append(context_mod.describe(game, mode))
+        if guides.get("enabled"):
+            parts.append(
+                context_mod.describe_lookups(
+                    guide_domains(config), guide_url, bool(guides.get("only_these_sites"))
+                )
+            )
         self.turns.append(
             Turn(
                 role="user",
                 text=question,
                 image=attach_image,
-                context=context,
+                image_path=self.screenshot_path if attach_image is not None else None,
+                context="\n".join(parts),
                 game=context_mod.game_label(game),
             )
         )
@@ -255,8 +297,15 @@ class ChatSession:
 
         if attach_image is not None:
             self._image_sent = True
+        if reply.session_id:
+            self._claude_code_session = reply.session_id
         self.turns.append(
-            Turn(role="assistant", text=reply.text, model=reply.model or config["model"])
+            Turn(
+                role="assistant",
+                text=reply.text,
+                model=reply.model or config["model"],
+                sources=list(reply.sources),
+            )
         )
         return {
             "reply": reply.text,
@@ -265,6 +314,7 @@ class ChatSession:
             "provider": reply.provider,
             "stopReason": reply.stop_reason,
             "usage": reply.usage,
+            "sources": reply.sources,
             "history": self.history(),
         }
 
@@ -285,6 +335,11 @@ class ChatSession:
             window = [image_turn] + window
 
         return [
-            {"role": turn.role, "text": turn.wire_text(), "image": turn.image}
+            {
+                "role": turn.role,
+                "text": turn.wire_text(),
+                "image": turn.image,
+                "image_path": turn.image_path,
+            }
             for turn in window
         ]

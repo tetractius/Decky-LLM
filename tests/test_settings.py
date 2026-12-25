@@ -255,7 +255,7 @@ class TestOlderShapes:
         with open(path, "w", encoding="utf-8") as handle:
             json.dump({"quick_questions": ["What is this?"]}, handle)
         data = Settings(settings_dir).load()
-        assert data["quick_questions"] == [{"question": "What is this?", "tier": "fast"}]
+        assert data["quick_questions"] == [{"question": "What is this?", "tier": "fast", "lookup": True}]
 
     def test_a_single_model_is_used_on_every_level(self, settings_dir):
         path = os.path.join(settings_dir, "settings.json")
@@ -268,3 +268,87 @@ class TestOlderShapes:
             "best": "gpt-4o",
         }
         assert "model" not in data["openai"]
+
+
+class TestGuideSettings:
+    def test_defaults_are_valid_and_prefer_rather_than_restrict(self):
+        validate(DEFAULTS)
+        guides = DEFAULTS["guides"]
+        assert guides["enabled"] is True
+        assert guides["only_these_sites"] is False
+        assert "ign.com" in guides["sites"]
+        assert DEFAULTS["game_guides"] == {}
+
+    @pytest.mark.parametrize(
+        "bad",
+        [[], ["https://ign.com"], ["ign.com/wikis"], ["ign"], [42], ["x.com"] * 65],
+    )
+    def test_guide_sites_must_be_plain_hostnames(self, bad):
+        data = dict(DEFAULTS, guides=dict(DEFAULTS["guides"], sites=bad))
+        with pytest.raises(ConfigError):
+            validate(data)
+
+    def test_a_game_guide_must_be_a_link(self):
+        with pytest.raises(ConfigError, match="not a web link"):
+            validate(dict(DEFAULTS, game_guides={"Control Resonant": "ign wiki"}))
+        validate(dict(DEFAULTS, game_guides={"Control Resonant": "https://www.ign.com/wikis/control-resonant"}))
+        validate(dict(DEFAULTS, game_guides={"Control Resonant": ""}))
+
+    @pytest.mark.parametrize("bad", [0, 11, "3"])
+    def test_lookup_caps_are_bounded(self, bad):
+        data = dict(DEFAULTS, guides=dict(DEFAULTS["guides"], max_searches=bad))
+        with pytest.raises(ConfigError):
+            validate(data)
+
+    def test_the_older_anthropic_guide_fields_move_to_guides(self, settings_dir):
+        path = os.path.join(settings_dir, "settings.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(
+                {"anthropic": {"guide_lookups": False, "guide_domains": ["ign.com"], "guide_max_searches": 5}},
+                handle,
+            )
+        data = Settings(settings_dir).load()
+        assert data["guides"]["enabled"] is False
+        assert data["guides"]["sites"] == ["ign.com"]
+        assert data["guides"]["max_searches"] == 5
+        assert "guide_lookups" not in data["anthropic"]
+
+    def test_guides_reach_claude_providers_only(self, settings):
+        assert settings.provider_config("anthropic")["guides"]["enabled"] is True
+        assert settings.provider_config("claudecode")["guides"]["enabled"] is True
+        assert settings.provider_config("ollama")["guides"]["enabled"] is False
+
+
+class TestQuickQuestionLookup:
+    def test_translate_skips_lookups_by_default(self):
+        flags = {q["question"]: q["lookup"] for q in DEFAULTS["quick_questions"]}
+        assert flags["Translate the text on screen."] is False
+        assert flags["How do I beat this?"] is True
+
+    def test_older_presets_default_to_lookups_on(self, settings_dir):
+        path = os.path.join(settings_dir, "settings.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"quick_questions": [{"question": "Where now?", "tier": "fast"}]}, handle)
+        assert Settings(settings_dir).load()["quick_questions"][0]["lookup"] is True
+
+    def test_lookup_must_be_on_or_off(self):
+        with pytest.raises(ConfigError):
+            validate(dict(DEFAULTS, quick_questions=[{"question": "q", "tier": "fast", "lookup": "yes"}]))
+
+
+class TestClaudeCodeSettings:
+    def test_defaults(self):
+        validate(DEFAULTS)
+        assert DEFAULTS["claudecode"]["models"] == {"fast": "haiku", "balanced": "sonnet", "best": "opus"}
+
+    def test_levels_resolve_to_claude_code_aliases(self, settings):
+        settings.update({"provider": "claudecode"})
+        assert settings.provider_config(tier="fast")["model"] == "haiku"
+        assert settings.provider_config(tier="best")["model"] == "opus"
+        assert settings.public()["_configured"]["claudecode"] is True
+
+    @pytest.mark.parametrize("field,bad", [("max_turns", 0), ("max_turns", 31), ("timeout", 10), ("path", 3)])
+    def test_bounds(self, field, bad):
+        data = dict(DEFAULTS, claudecode=dict(DEFAULTS["claudecode"], **{field: bad}))
+        with pytest.raises(ConfigError):
+            validate(data)

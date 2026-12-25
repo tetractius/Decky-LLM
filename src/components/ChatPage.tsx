@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DialogButton, Focusable, Spinner, TextField } from "@decky/ui";
 
 import { ApiError, api } from "../api";
@@ -18,6 +18,14 @@ export function ChatPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [last, setLast] = useState<AskResult | null>(null);
+
+  // Open at the latest message, and follow new answers, instead of making
+  // the player scroll down every time.
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = scroller.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [turns]);
 
   useEffect(() => {
     api
@@ -70,8 +78,10 @@ export function ChatPage() {
     >
       <h1 style={{ margin: 0, fontSize: 24 }}>Decky LLM</h1>
 
-      <Focusable style={{ flex: 1, overflowY: "auto", paddingRight: 8 }}>
-        <Transcript turns={turns} />
+      <Focusable style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+        <div ref={scroller} style={{ flex: 1, overflowY: "auto", paddingRight: 8 }}>
+          <Transcript turns={turns} />
+        </div>
       </Focusable>
 
       {error && (

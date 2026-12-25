@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.2
+
+- **Answers from game guides (Claude).** Claude can search and read
+  walkthroughs and wikis (IGN, Fandom, Fextralife, GameFAQs, Game8, PowerPyx
+  by default) with Anthropic's server-side web search and web fetch, limited
+  to those sites and capped at 3 searches and 3 page reads per question. Give
+  a game its own guide link in **Settings → Game guide** and Claude starts
+  there. Answers list the sites they used. On by default; each search costs
+  about a cent.
+- Turns that the API pauses mid-lookup (`pause_turn`) are resumed.
+- **Claude Code (your subscription).** A new provider runs Claude Code on the
+  handheld with your own Claude plan instead of an API key: the screenshot is
+  read from disk, only Read / WebSearch / WebFetch are available (connectors
+  such as Gmail are removed), follow-ups resume the session, and the plugin
+  never touches the login. **Check Claude Code** shows version and sign-in;
+  **Install Claude Code** runs Anthropic's official installer, and **Sign in
+  (experimental)** opens Anthropic's sign-in page in Steam's browser.
+- **Game guides are shared by both Claude providers**, prefer listed sites
+  rather than restrict to them (switchable), and each quick question can opt
+  out of lookups (*Translate* does by default).
+- The full chat and the panel's conversation open at the newest message and
+  follow new answers.
+
 ## 0.1.1
 
 - **Answers know your game.** Each question now carries the running game

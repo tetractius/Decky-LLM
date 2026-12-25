@@ -29,6 +29,36 @@ so this works across models and even across providers.
 the three levels, so a typo in any of them shows up there rather than on your
 first quick question.
 
+## Game guides
+
+Both Claude providers can look things up in walkthroughs and wikis. One
+`guides` section drives both:
+
+| Setting | Default | Notes |
+|---|---|---|
+| `guides.enabled` | `on` | Let Claude search the web and read pages. |
+| `guides.sites` | IGN, Fandom, Fextralife, GameFAQs, Game8, PowerPyx | Preferred sites; plain hostnames, subdomains included. |
+| `guides.only_these_sites` | `off` | Off: prefer the sites but read any relevant page — on the test device the best walkthrough came from a site not on the list. On: never leave them. |
+| `guides.max_searches` / `guides.max_fetches` | `3` / `3` | Claude API only: per-question caps. |
+| `game_guides` | `{}` | A guide link per game, e.g. `{"Control Resonant": "https://www.ign.com/wikis/control-resonant"}`. Claude reads it first. Set it in **Settings → Game guides** while the game runs, or here. |
+
+Each quick question also has its own **Look up** switch: *Translate the text
+on screen* skips lookups by default, since the screenshot is enough.
+
+How each provider applies it:
+
+- **Claude (API key):** Anthropic's server-side web search and web fetch.
+  Each search costs $10 per 1,000 (one cent) from your API balance; reading a
+  page costs only its tokens (capped at ~8,000 per page). With
+  `only_these_sites` both tools get `allowed_domains`.
+- **Claude Code (your subscription):** Claude Code's own WebSearch and
+  WebFetch, on your plan's usage limits. With `only_these_sites`, page reads
+  are pinned with `WebFetch(domain:…)` permission rules.
+- **Other providers** answer from the screenshot alone.
+
+The sites a Claude API answer used show under it ("Sources: ign.com"); Claude
+Code ends its answer with a "Sources:" line.
+
 ## Quick questions
 
 | Setting | Default | Notes |
@@ -46,7 +76,7 @@ screenshot attached. Use **New conversation** when you switch games.
 
 ### `provider`
 
-`anthropic` | `openai` | `llamacpp` | `local` | `ollama`. Which service questions go to.
+`anthropic` | `claudecode` | `openai` | `llamacpp` | `local` | `ollama`. Which service questions go to.
 Each provider keeps its own key, URL and models, so you can switch back and
 forth without re-entering anything.
 
@@ -74,6 +104,48 @@ is on by default because a false-positive refusal in the middle of a game is a
 bad experience. It rides on a beta API flag; if your account does not have that
 flag, the plugin notices the rejection, retries once without it, and carries on.
 Turn it off if you would rather see refusals.
+
+### Claude Code (`claudecode`)
+
+Runs the `claude` CLI on the handheld, signed in with **your own** Claude
+plan, for each question — no API key, no API credit. Install and sign in once
+in Desktop Mode:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+claude auth login
+```
+
+| Setting | Default | Notes |
+|---|---|---|
+| `models` | `haiku` / `sonnet` / `opus` | Claude Code model aliases (or full model IDs) per level. |
+| `max_turns` | `8` | Most steps (reads, searches) per question. |
+| `timeout` | `180` | Seconds; a question with lookups takes ~20–40 s on Haiku. |
+| `path` | *(empty)* | Leave empty to find `claude` on PATH or in `~/.local/bin`. |
+
+Each question runs, in effect:
+
+```bash
+claude -p --output-format json --model haiku \
+  --tools Read,WebSearch,WebFetch --allowedTools Read,WebSearch,WebFetch \
+  --disallowedTools 'mcp__*' --permission-mode dontAsk --max-turns 8 \
+  --append-system-prompt '<system prompt>' --add-dir <capture folder>
+```
+
+with the question (and screenshot path) on stdin. Only Read, WebSearch and
+WebFetch exist for it; `mcp__*` removes claude.ai connectors such as Gmail or
+Drive, which a game overlay should never reach. `ANTHROPIC_API_KEY` and
+`ANTHROPIC_AUTH_TOKEN` are removed from its environment, since in this mode
+either would override your subscription. Follow-ups resume the same Claude
+Code session. **Check Claude Code** in Settings shows the installed version and
+sign-in status (`claude auth status`); when the login lapses, run
+`claude auth login` again.
+
+The plugin never reads or stores your Claude login. Anthropic's terms allow
+signing in to the unmodified Claude Code binary with your own plan; they do
+not allow third-party apps to route requests through subscription
+credentials on users' behalf, so this provider is meant for your own device —
+see [legal and compliance](https://code.claude.com/docs/en/legal-and-compliance).
 
 ### OpenAI
 

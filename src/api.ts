@@ -15,6 +15,8 @@ import type {
   LocalStatus,
   PluginSettings,
   Screenshot,
+  ClaudeCodeJob,
+  ClaudeCodeStatus,
   GameInfo,
   SettingsPatch,
   Tier,
@@ -61,13 +63,19 @@ const _captureDiagnostics = callable<[], Envelope<CaptureDiagnostics>>(
   "capture_diagnostics",
 );
 const _ask = callable<
-  [question: string, tier: Tier | null, game: GameInfo | null],
+  [question: string, tier: Tier | null, game: GameInfo | null, lookup: boolean | null],
   Envelope<AskResult>
 >("ask");
 const _captureAndAsk = callable<
-  [question: string, tier: Tier | null, game: GameInfo | null],
+  [question: string, tier: Tier | null, game: GameInfo | null, lookup: boolean | null],
   Envelope<AskResult>
 >("capture_and_ask");
+const _claudeCodeStatus = callable<[], Envelope<ClaudeCodeStatus>>("claude_code_status");
+const _claudeCodeInstall = callable<[], Envelope<ClaudeCodeJob>>("claude_code_install");
+const _claudeCodeLogin = callable<[], Envelope<ClaudeCodeJob>>("claude_code_login");
+const _claudeCodeLoginCancel = callable<[], Envelope<ClaudeCodeJob>>(
+  "claude_code_login_cancel",
+);
 const _getHistory = callable<[], Envelope<HistoryState>>("get_history");
 const _resetChat = callable<[], Envelope<{ history: Turn[] }>>("reset_chat");
 const _testProvider = callable<
@@ -92,9 +100,14 @@ export const api = {
   /** `tier` omitted means the typed-question level from settings. `game` is
    *  the running game, sent as context. */
   ask: (question: string, tier?: Tier, game?: GameInfo | null) =>
-    unwrap(_ask(question, tier ?? null, game ?? null)),
-  captureAndAsk: (question: string, tier?: Tier, game?: GameInfo | null) =>
-    unwrap(_captureAndAsk(question, tier ?? null, game ?? null)),
+    unwrap(_ask(question, tier ?? null, game ?? null, null)),
+  /** `lookup: false` skips guide lookups for this question. */
+  captureAndAsk: (question: string, tier?: Tier, game?: GameInfo | null, lookup?: boolean) =>
+    unwrap(_captureAndAsk(question, tier ?? null, game ?? null, lookup ?? null)),
+  claudeCodeStatus: () => unwrap(_claudeCodeStatus()),
+  claudeCodeInstall: () => unwrap(_claudeCodeInstall()),
+  claudeCodeLogin: () => unwrap(_claudeCodeLogin()),
+  claudeCodeLoginCancel: () => unwrap(_claudeCodeLoginCancel()),
   getHistory: () => unwrap(_getHistory()),
   resetChat: () => unwrap(_resetChat()),
   testProvider: (tier?: Tier) => unwrap(_testProvider(tier ?? null)),
