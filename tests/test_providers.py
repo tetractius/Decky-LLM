@@ -419,36 +419,45 @@ class TestBuildProvider:
 class TestGuideLookups:
     """Claude's server-side web search / web fetch, limited to guide sites."""
 
-    BASE = {
-        "api_key": "k",
-        "model": "claude-haiku-5-5",
-        "guide_lookups": True,
-        "guide_domains": ["ign.com", "fandom.com"],
-        "guide_max_searches": 3,
-        "guide_max_fetches": 2,
+    GUIDES = {
+        "enabled": True,
+        "sites": ["ign.com", "fandom.com"],
+        "only_these_sites": False,
+        "max_searches": 3,
+        "max_fetches": 2,
     }
+    BASE = {"api_key": "k", "model": "claude-haiku-5-5", "guides": GUIDES}
 
-    def build(self, **overrides):
-        return AnthropicProvider(dict(self.BASE, **overrides)).build("SYSTEM", user())
+    def build(self, guides=None, **overrides):
+        config = dict(self.BASE, guides=dict(self.GUIDES, **(guides or {})), **overrides)
+        return AnthropicProvider(config).build("SYSTEM", user())
 
-    def test_both_tools_are_limited_to_guide_sites(self):
+    def test_both_tools_with_caps_and_no_restriction_by_default(self):
+        # The sites are a stated preference: the best walkthrough is often
+        # on a site that isn't listed (on the device it was allthings.how).
         tools = {t["name"]: t for t in self.build()["payload"]["tools"]}
         assert tools["web_search"]["type"] == "web_search_20260318"
         assert tools["web_fetch"]["type"] == "web_fetch_20260318"
-        assert tools["web_search"]["allowed_domains"] == ["ign.com", "fandom.com"]
-        assert tools["web_fetch"]["allowed_domains"] == ["ign.com", "fandom.com"]
+        assert "allowed_domains" not in tools["web_search"]
+        assert "allowed_domains" not in tools["web_fetch"]
         assert tools["web_search"]["max_uses"] == 3
         assert tools["web_fetch"]["max_uses"] == 2
         assert tools["web_fetch"]["max_content_tokens"] == providers.GUIDE_PAGE_TOKENS
         assert tools["web_fetch"]["citations"] == {"enabled": True}
 
+    def test_only_these_sites_restricts_both_tools(self):
+        tools = self.build(guides={"only_these_sites": True})["payload"]["tools"]
+        assert tools[0]["allowed_domains"] == ["ign.com", "fandom.com"]
+        assert tools[1]["allowed_domains"] == ["ign.com", "fandom.com"]
+
     def test_off_means_no_tools(self):
-        assert "tools" not in self.build(guide_lookups=False)["payload"]
+        assert "tools" not in self.build(guides={"enabled": False})["payload"]
 
     def test_a_games_guide_site_is_added_unless_covered(self):
-        tools = self.build(guide_extra_domain="game8.co")["payload"]["tools"]
+        only = {"only_these_sites": True}
+        tools = self.build(guides=only, guide_extra_domain="game8.co")["payload"]["tools"]
         assert tools[0]["allowed_domains"] == ["ign.com", "fandom.com", "game8.co"]
-        covered = self.build(guide_extra_domain="control.fandom.com")["payload"]["tools"]
+        covered = self.build(guides=only, guide_extra_domain="control.fandom.com")["payload"]["tools"]
         assert covered[0]["allowed_domains"] == ["ign.com", "fandom.com"]
 
     def test_a_paused_turn_is_resumed_with_its_content_and_container(self, monkeypatch):

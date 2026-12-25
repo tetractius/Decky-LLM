@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ButtonItem,
   DropdownItem,
@@ -84,6 +84,14 @@ export function ChatPanel() {
 
   const idle = busy === null && pending === null;
 
+  // Keep the newest message in view: the box opens scrolled to the end and
+  // follows each new answer.
+  const conversationBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = conversationBox.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [history]);
+
   const quickQuestions = (settings?.quick_questions ?? []).filter((q) =>
     q.question.trim(),
   );
@@ -122,11 +130,16 @@ export function ChatPanel() {
     if (closeMenu) {
       // The menu closes and this panel unmounts; the answer comes back as a
       // toast. See src/quick.ts.
-      void askInBackground(preset.question, preset.tier);
+      void askInBackground(preset.question, preset.tier, preset.lookup);
       return;
     }
     void run("ask", async () => {
-      const result = await api.captureAndAsk(preset.question, preset.tier, runningGame());
+      const result = await api.captureAndAsk(
+        preset.question,
+        preset.tier,
+        runningGame(),
+        preset.lookup,
+      );
       if (result.screenshot) setScreenshot(result.screenshot);
       setFreshCapture(false);
       setLast(result);
@@ -311,8 +324,10 @@ export function ChatPanel() {
       {history.length > 0 && (
         <PanelSection title="Conversation">
           <PanelSectionRow>
-            <Focusable style={{ maxHeight: 260, overflowY: "auto" }}>
-              <Transcript turns={history.slice(-4)} compact />
+            <Focusable>
+              <div ref={conversationBox} style={{ maxHeight: 260, overflowY: "auto" }}>
+                <Transcript turns={history.slice(-4)} compact />
+              </div>
             </Focusable>
           </PanelSectionRow>
 

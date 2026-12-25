@@ -78,6 +78,7 @@ Pick one:
 | Provider | What you need |
 |---|---|
 | **Claude** (Anthropic) | An API key from [console.anthropic.com](https://console.anthropic.com) |
+| **Claude Code** (your subscription) | Claude Code installed on the handheld and signed in with your Pro/Max plan. No API key or credit |
 | **OpenAI** | An API key from [platform.openai.com](https://platform.openai.com) |
 | **On this device** | Nothing — the plugin runs a small vision model on the handheld ([section 4](#4-run-a-model-on-the-handheld-itself)). Needs podman, which Bazzite and SteamOS 3.5+ include |
 | **llama.cpp** | `llama-server` running a vision model on your network, started with `--mmproj` and `--host 0.0.0.0`. No key needed |
@@ -170,13 +171,22 @@ to answer about *that game* — the objective on screen, where you are, what to
 do next — rather than describe the picture. The panel shows the detected game.
 Turn it off in **Settings → Conversation**.
 
-**Answers can come from game guides (Claude).** Claude may search and read
-walkthroughs and wikis — IGN, Fandom, Fextralife, GameFAQs and a few others —
-when a question needs game-specific facts, and the answer lists the sites it
-used. Give a game its own guide in **Settings → Game guide**, e.g.
+**Answers can come from game guides (Claude).** Claude may search the web and
+read walkthroughs and wikis when a question needs game-specific facts,
+preferring IGN, Fandom, Fextralife and similar sites, and says which sites it
+used. Give a game its own guide in **Settings → Game guides**, e.g.
 `https://www.ign.com/wikis/control-resonant`, and Claude starts there. Each
-search costs about a cent from your API balance; turn it off in
-**Settings → Provider**. Details: [docs/CONFIGURATION.md § Game guides](docs/CONFIGURATION.md#game-guides).
+quick question has a **Look up** switch (off for *Translate*). With the
+Claude API each search costs about a cent; with Claude Code it uses your plan.
+Details: [docs/CONFIGURATION.md § Game guides](docs/CONFIGURATION.md#game-guides).
+
+**Or use your Claude plan instead of API credit.** The **Claude Code (your
+subscription)** provider runs Claude Code on the handheld, signed in with
+your own Pro/Max plan: install it and `claude auth login` once in Desktop
+Mode. Answers take 20–40 seconds and come with web lookups. For your own
+device only — see [docs/CONFIGURATION.md § Claude Code](docs/CONFIGURATION.md#claude-code-claudecode).
+
+The full chat opens at the newest message.
 
 **What it costs.** Each answer shows its token count. On Claude, a quick
 question on Haiku 5.5 costs a fraction of a cent; a typed question on

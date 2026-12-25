@@ -10,6 +10,16 @@
   there. Answers list the sites they used. On by default; each search costs
   about a cent.
 - Turns that the API pauses mid-lookup (`pause_turn`) are resumed.
+- **Claude Code (your subscription).** A new provider runs Claude Code on the
+  handheld with your own Claude plan instead of an API key: the screenshot is
+  read from disk, only Read / WebSearch / WebFetch are available (connectors
+  such as Gmail are removed), follow-ups resume the session, and the plugin
+  never touches the login. **Check Claude Code** shows version and sign-in.
+- **Game guides are shared by both Claude providers**, prefer listed sites
+  rather than restrict to them (switchable), and each quick question can opt
+  out of lookups (*Translate* does by default).
+- The full chat and the panel's conversation open at the newest message and
+  follow new answers.
 
 ## 0.1.1
 

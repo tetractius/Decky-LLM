@@ -178,7 +178,8 @@ class TestGuides:
         config = seen[-1]
         assert config["guide_extra_domain"] == "ign.com"
         assert f"Guide for this game: {self.URL}" in session.turns[0].context
-        assert "web_search and web_fetch" in session.turns[0].context
+        assert "search the web and read pages" in session.turns[0].context
+        assert "Prefer these sites" in session.turns[0].context
 
     def test_no_guide_link_means_search_only(self, session, monkeypatch):
         self.capture(monkeypatch)

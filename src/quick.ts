@@ -22,13 +22,17 @@ const TOAST_MS = 9000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function askInBackground(question: string, tier: Tier): Promise<void> {
+export async function askInBackground(
+  question: string,
+  tier: Tier,
+  lookup = true,
+): Promise<void> {
   const game = runningGame();
   Navigation.CloseSideMenus();
   await sleep(MENU_CLOSE_DELAY_MS);
 
   try {
-    const result = await api.captureAndAsk(question, tier, game);
+    const result = await api.captureAndAsk(question, tier, game, lookup);
     toaster.toast({
       title: truncate(question, 60),
       body: toastPreview(result.reply),

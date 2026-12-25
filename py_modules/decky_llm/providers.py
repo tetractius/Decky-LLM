@@ -57,6 +57,8 @@ class Reply:
     usage: Dict[str, Any] = field(default_factory=dict)
     #: Guide pages the answer drew on: [{"title", "url"}].
     sources: List[Dict[str, str]] = field(default_factory=list)
+    #: Claude Code's session, to resume on follow-ups.
+    session_id: str = ""
 
 
 def encode_image(path: str) -> Dict[str, str]:
@@ -187,26 +189,26 @@ class AnthropicProvider(Provider):
         if self.config.get("thinking"):
             payload["thinking"] = {"type": "adaptive"}
 
-        domains = guide_domains(self.config)
-        if domains:
-            # Restrict both tools to guide sites: answers come from walkthroughs
-            # and wikis, and nothing on screen can send Claude elsewhere.
-            payload["tools"] = [
-                {
-                    "type": WEB_SEARCH_TOOL,
-                    "name": "web_search",
-                    "max_uses": int(self.config.get("guide_max_searches", 3)),
-                    "allowed_domains": domains,
-                },
-                {
-                    "type": WEB_FETCH_TOOL,
-                    "name": "web_fetch",
-                    "max_uses": int(self.config.get("guide_max_fetches", 3)),
-                    "allowed_domains": domains,
-                    "max_content_tokens": GUIDE_PAGE_TOKENS,
-                    "citations": {"enabled": True},
-                },
-            ]
+        guides = self.config.get("guides") or {}
+        if guides.get("enabled"):
+            search: Dict[str, Any] = {
+                "type": WEB_SEARCH_TOOL,
+                "name": "web_search",
+                "max_uses": int(guides.get("max_searches", 3)),
+            }
+            fetch: Dict[str, Any] = {
+                "type": WEB_FETCH_TOOL,
+                "name": "web_fetch",
+                "max_uses": int(guides.get("max_fetches", 3)),
+                "max_content_tokens": GUIDE_PAGE_TOKENS,
+                "citations": {"enabled": True},
+            }
+            if guides.get("only_these_sites"):
+                # Hard restriction. Otherwise the sites are a preference stated
+                # in the context: the best walkthrough is often elsewhere.
+                search["allowed_domains"] = guide_domains(self.config)
+                fetch["allowed_domains"] = guide_domains(self.config)
+            payload["tools"] = [search, fetch]
 
         if self.config.get("server_side_fallbacks", True) and supports_fallbacks(
             payload["model"]
@@ -336,11 +338,12 @@ class AnthropicProvider(Provider):
 
 
 def guide_domains(config: Dict[str, Any]) -> List[str]:
-    """Sites Claude may search and read for this question, or [] when guide
-    lookups are off. Adds the host of this game's guide link if needed."""
-    if not config.get("guide_lookups"):
+    """Guide sites for this question, or [] when lookups are off. Adds the
+    host of this game's guide link if no listed site covers it."""
+    guides = config.get("guides") or {}
+    if not guides.get("enabled"):
         return []
-    domains = [d for d in config.get("guide_domains", []) if isinstance(d, str) and d]
+    domains = [d for d in guides.get("sites", []) if isinstance(d, str) and d]
     extra = config.get("guide_extra_domain")
     if isinstance(extra, str) and extra and not any(
         extra == d or extra.endswith("." + d) for d in domains
@@ -626,6 +629,11 @@ PROVIDERS = {
 
 def build_provider(config: Dict[str, Any], timeout: float = 90.0) -> Provider:
     name = config.get("provider", "anthropic")
+    if name == "claudecode":
+        # Imported here: claude_code builds on this module.
+        from .claude_code import ClaudeCodeProvider
+
+        return ClaudeCodeProvider(config, timeout=timeout)
     cls = PROVIDERS.get(name)
     if cls is None:
         raise ConfigError(f"Unknown provider {name!r}.")

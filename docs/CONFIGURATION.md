@@ -31,36 +31,33 @@ first quick question.
 
 ## Game guides
 
-With **Claude**, answers can draw on walkthroughs and wikis. When
-`anthropic.guide_lookups` is on (the default), each request gives Claude
-Anthropic's server-side **web search** and **web fetch** tools, limited to
-`guide_domains`. Claude decides when a question needs them: "where do I go
-next?" usually does, "translate this" doesn't. The sites it read show under
-the answer ("Sources: ign.com").
+Both Claude providers can look things up in walkthroughs and wikis. One
+`guides` section drives both:
 
-**A guide per game.** Give a game a starting point and Claude reads it first:
+| Setting | Default | Notes |
+|---|---|---|
+| `guides.enabled` | `on` | Let Claude search the web and read pages. |
+| `guides.sites` | IGN, Fandom, Fextralife, GameFAQs, Game8, PowerPyx | Preferred sites; plain hostnames, subdomains included. |
+| `guides.only_these_sites` | `off` | Off: prefer the sites but read any relevant page — on the test device the best walkthrough came from a site not on the list. On: never leave them. |
+| `guides.max_searches` / `guides.max_fetches` | `3` / `3` | Claude API only: per-question caps. |
+| `game_guides` | `{}` | A guide link per game, e.g. `{"Control Resonant": "https://www.ign.com/wikis/control-resonant"}`. Claude reads it first. Set it in **Settings → Game guides** while the game runs, or here. |
 
-```json
-"game_guides": { "Control Resonant": "https://www.ign.com/wikis/control-resonant" }
-```
+Each quick question also has its own **Look up** switch: *Translate the text
+on screen* skips lookups by default, since the screenshot is enough.
 
-Set it in **Settings → Game guide** while the game is running (the field is
-named after it), or in `settings.json` over SSH — easier than typing a link
-with a gamepad. The key is the name Steam shows; case does not matter. The
-link's site is allowed automatically even if it isn't in `guide_domains`.
+How each provider applies it:
 
-**Cost.** Each search costs $10 per 1,000 searches (one cent each) on top of
-tokens; reading a page costs only the tokens of what is read, capped at about
-8,000 per page. Both come out of the same API balance as everything else. The
-per-question caps bound the worst case: 3 searches are 3 cents, and 3 full
-pages are about 24,000 input tokens — a quarter of a cent on Haiku 5.5, about
-10 cents on Opus 5.5. Most questions use fewer.
+- **Claude (API key):** Anthropic's server-side web search and web fetch.
+  Each search costs $10 per 1,000 (one cent) from your API balance; reading a
+  page costs only its tokens (capped at ~8,000 per page). With
+  `only_these_sites` both tools get `allowed_domains`.
+- **Claude Code (your subscription):** Claude Code's own WebSearch and
+  WebFetch, on your plan's usage limits. With `only_these_sites`, page reads
+  are pinned with `WebFetch(domain:…)` permission rules.
+- **Other providers** answer from the screenshot alone.
 
-**Waiting.** A question that looks things up takes a few seconds longer.
-
-**Claude only.** The web tools run on Anthropic's servers; OpenAI's
-chat-completions API, llama.cpp and Ollama have no equivalent the plugin can
-use, so for them `guide_lookups` does nothing.
+The sites a Claude API answer used show under it ("Sources: ign.com"); Claude
+Code ends its answer with a "Sources:" line.
 
 ## Quick questions
 
@@ -79,7 +76,7 @@ screenshot attached. Use **New conversation** when you switch games.
 
 ### `provider`
 
-`anthropic` | `openai` | `llamacpp` | `local` | `ollama`. Which service questions go to.
+`anthropic` | `claudecode` | `openai` | `llamacpp` | `local` | `ollama`. Which service questions go to.
 Each provider keeps its own key, URL and models, so you can switch back and
 forth without re-entering anything.
 
@@ -93,9 +90,6 @@ forth without re-entering anything.
 | `thinking` | `off` | Sends `thinking: {type: "adaptive"}` explicitly. Claude Opus 5.5 thinks either way; this only changes older models (Opus 4.8 / 4.7) that don't think unless asked. |
 | `effort` | `low` | `low` · `medium` · `high` · `xhigh` · `max`. The main speed/quality dial. `low` suits mid-game questions; try `medium` for harder ones. |
 | `server_side_fallbacks` | `on` | See below. Never sent for Haiku, which has no server-side fallback. |
-| `guide_lookups` | `on` | Let Claude search and read game guides. See [Game guides](#game-guides). |
-| `guide_domains` | IGN, Fandom, Fextralife, GameFAQs, Game8, PowerPyx | Sites it may use: plain hostnames, subdomains included. |
-| `guide_max_searches` / `guide_max_fetches` | `3` / `3` | Per-question caps on searches and page reads (1–10). |
 | `base_url` | `https://api.anthropic.com` | Change only for a proxy. |
 
 **Effort, not the thinking toggle, controls speed.** Claude Opus 5.5 rejects
@@ -110,6 +104,48 @@ is on by default because a false-positive refusal in the middle of a game is a
 bad experience. It rides on a beta API flag; if your account does not have that
 flag, the plugin notices the rejection, retries once without it, and carries on.
 Turn it off if you would rather see refusals.
+
+### Claude Code (`claudecode`)
+
+Runs the `claude` CLI on the handheld, signed in with **your own** Claude
+plan, for each question — no API key, no API credit. Install and sign in once
+in Desktop Mode:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+claude auth login
+```
+
+| Setting | Default | Notes |
+|---|---|---|
+| `models` | `haiku` / `sonnet` / `opus` | Claude Code model aliases (or full model IDs) per level. |
+| `max_turns` | `8` | Most steps (reads, searches) per question. |
+| `timeout` | `180` | Seconds; a question with lookups takes ~20–40 s on Haiku. |
+| `path` | *(empty)* | Leave empty to find `claude` on PATH or in `~/.local/bin`. |
+
+Each question runs, in effect:
+
+```bash
+claude -p --output-format json --model haiku \
+  --tools Read,WebSearch,WebFetch --allowedTools Read,WebSearch,WebFetch \
+  --disallowedTools 'mcp__*' --permission-mode dontAsk --max-turns 8 \
+  --append-system-prompt '<system prompt>' --add-dir <capture folder>
+```
+
+with the question (and screenshot path) on stdin. Only Read, WebSearch and
+WebFetch exist for it; `mcp__*` removes claude.ai connectors such as Gmail or
+Drive, which a game overlay should never reach. `ANTHROPIC_API_KEY` and
+`ANTHROPIC_AUTH_TOKEN` are removed from its environment, since in this mode
+either would override your subscription. Follow-ups resume the same Claude
+Code session. **Check Claude Code** in Settings shows the installed version and
+sign-in status (`claude auth status`); when the login lapses, run
+`claude auth login` again.
+
+The plugin never reads or stores your Claude login. Anthropic's terms allow
+signing in to the unmodified Claude Code binary with your own plan; they do
+not allow third-party apps to route requests through subscription
+credentials on users' behalf, so this provider is meant for your own device —
+see [legal and compliance](https://code.claude.com/docs/en/legal-and-compliance).
 
 ### OpenAI
 

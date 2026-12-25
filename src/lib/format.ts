@@ -16,6 +16,7 @@ import type {
 
 const PROVIDER_LABELS: Record<ProviderName, string> = {
   anthropic: "Claude (Anthropic)",
+  claudecode: "Claude Code (your subscription)",
   openai: "OpenAI",
   llamacpp: "llama.cpp (self-hosted)",
   local: "On this device (llama.cpp)",

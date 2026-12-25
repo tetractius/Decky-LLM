@@ -149,14 +149,21 @@ def guide_host(url: str) -> str:
     return host[4:] if host.startswith("www.") else host
 
 
-def describe_lookups(domains: List[str], guide_url: str = "") -> str:
+def describe_lookups(domains: List[str], guide_url: str = "", only: bool = False) -> str:
     """How Claude should use guide lookups, for the context block."""
+    sites = ", ".join(domains)
+    where = (
+        f"You may only use these sites: {sites}."
+        if only
+        else f"Prefer these sites: {sites}; use another site when it has the better page."
+    )
     lines = [
-        "Game guides: you can search and read these sites with web_search and "
-        f"web_fetch: {', '.join(domains)}. Look things up for game-specific facts "
-        "you are not sure of -- quest steps, puzzle solutions, where to go, item "
-        "and enemy details -- rather than guessing. Skip lookups when the "
-        "screenshot and what you know already answer the question.",
+        "Game guides: you can search the web and read pages. Look things up for "
+        "game-specific facts you are not sure of -- quest steps, puzzle "
+        "solutions, where to go, item and enemy details -- rather than guessing. "
+        "Skip lookups when the screenshot and what you know already answer the "
+        f"question. {where} If you used pages, end with one short line "
+        "'Sources: site, site'.",
     ]
     if guide_url:
         lines.append(f"Guide for this game: {guide_url} -- start there.")

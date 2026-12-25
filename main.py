@@ -24,6 +24,7 @@ if _PY_MODULES not in sys.path:
     sys.path.insert(0, _PY_MODULES)
 
 from decky_llm import capture as capture_mod  # noqa: E402
+from decky_llm import claude_code  # noqa: E402
 from decky_llm import local_llm  # noqa: E402
 from decky_llm.chat import ChatSession  # noqa: E402
 from decky_llm.errors import DeckyLLMError  # noqa: E402
@@ -100,10 +101,9 @@ class Plugin:
         self.chat = ChatSession(self.settings, self.runtime_dir)
         # Models for the on-device provider are cached next to captures, so
         # uninstalling removes them too.
-        local_llm.configure(
-            os.path.join(self.runtime_dir, "models"),
-            home=getattr(decky, "DECKY_USER_HOME", None) or os.path.expanduser("~"),
-        )
+        home = getattr(decky, "DECKY_USER_HOME", None) or os.path.expanduser("~")
+        local_llm.configure(os.path.join(self.runtime_dir, "models"), home=home)
+        claude_code.configure(home)
 
         decky.logger.info("decky-llm: ready (provider=%s)", self.settings.data["provider"])
 
@@ -152,15 +152,29 @@ class Plugin:
 
     @result
     async def ask(
-        self, question: str, tier: str | None = None, game: Dict[str, Any] | None = None
+        self,
+        question: str,
+        tier: str | None = None,
+        game: Dict[str, Any] | None = None,
+        lookup: bool | None = None,
     ) -> Dict[str, Any]:
-        return await off_thread(self.chat.ask, question, tier, game)
+        return await off_thread(self.chat.ask, question, tier, game, lookup)
 
     @result
     async def capture_and_ask(
-        self, question: str, tier: str | None = None, game: Dict[str, Any] | None = None
+        self,
+        question: str,
+        tier: str | None = None,
+        game: Dict[str, Any] | None = None,
+        lookup: bool | None = None,
     ) -> Dict[str, Any]:
-        return await off_thread(self.chat.capture_and_ask, question, tier, game)
+        return await off_thread(self.chat.capture_and_ask, question, tier, game, lookup)
+
+    @result
+    async def claude_code_status(self) -> Dict[str, Any]:
+        return await off_thread(
+            claude_code.status, self.settings.data.get("claudecode", {}).get("path", "")
+        )
 
     @result
     async def get_history(self) -> Dict[str, Any]:
