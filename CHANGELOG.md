@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3
+
+- **Fix: Claude Code (your subscription) and On this device could not be
+  selected** — the Settings provider dropdown had its own list that missed
+  them. It now comes from one shared list, with a test that it covers every
+  provider.
+
 ## 0.1.2
 
 - **Answers from game guides (Claude).** Claude can search and read

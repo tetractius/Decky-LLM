@@ -119,6 +119,18 @@ export function describeTier(tier: string, model: string): string {
   return `${tierLabel(tier)} · ${shortModelName(model)}`;
 }
 
+/** Every provider, in the order the Settings dropdown lists them. The labels
+ *  above are typed `Record<ProviderName, string>`, so a new provider must get
+ *  a label; the test checks this list covers every labelled provider. */
+export const PROVIDER_ORDER: ProviderName[] = [
+  "anthropic",
+  "claudecode",
+  "openai",
+  "llamacpp",
+  "ollama",
+  "local",
+];
+
 export function providerLabel(name: string): string {
   return PROVIDER_LABELS[name as ProviderName] ?? name;
 }

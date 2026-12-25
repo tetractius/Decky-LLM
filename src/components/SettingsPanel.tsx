@@ -33,6 +33,7 @@ import {
   describeTier,
   localIsBusy,
   looksMasked,
+  PROVIDER_ORDER,
   providerLabel,
   shortModelName,
   tierLabel,
@@ -56,9 +57,9 @@ import {
   type TierModels,
 } from "../types";
 
-const PROVIDER_OPTIONS = (
-  ["anthropic", "openai", "llamacpp", "ollama"] as ProviderName[]
-).map((data) => ({ data, label: providerLabel(data) }));
+// Regression: this list was hard-coded and missed "claudecode" and "local"
+// in 0.1.2, so neither provider could be picked. It now comes from one place.
+const PROVIDER_OPTIONS = PROVIDER_ORDER.map((data) => ({ data, label: providerLabel(data) }));
 
 /** Current Claude models, cheapest first. A model set by hand in the settings
  *  file that is not listed here still shows up in the dropdowns. */
