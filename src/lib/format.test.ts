@@ -10,6 +10,7 @@ import {
   describeTier,
   localIsBusy,
   parseSites,
+  PROVIDER_ORDER,
   sourceLabel,
   sourcesLine,
   providerLabel,
@@ -242,5 +243,16 @@ describe("sources", () => {
       "www.fandom.com",
       "game8.co",
     ]);
+  });
+});
+
+describe("PROVIDER_ORDER", () => {
+  // Regression: the Settings dropdown missed Claude Code and the on-device
+  // model in 0.1.2.
+  it("lists every provider the backend supports, once", () => {
+    expect([...PROVIDER_ORDER].sort()).toEqual(
+      ["anthropic", "claudecode", "llamacpp", "local", "ollama", "openai"].sort(),
+    );
+    for (const name of PROVIDER_ORDER) expect(providerLabel(name)).not.toBe(name);
   });
 });
