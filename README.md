@@ -13,6 +13,12 @@ or a small vision model running **on the handheld itself** — free, offline,
 no account. Bring your own API key; nothing is sent anywhere except the
 provider you pick.
 
+![Decky LLM answering a question about Control Resonant on a ROG Ally X](docs/screenshots/02-full-chat-answer.jpg)
+
+*A real answer on a ROG Ally X: the player asked "What am I looking at?" in
+Control Resonant, and Claude Code (Opus) worked out the quest and the puzzle
+from the screenshot and two guide sites. More in [the tour](#a-tour-in-screenshots).*
+
 ## 1. Install
 
 You need [Decky Loader](https://decky.xyz) already installed. On Bazzite:
@@ -217,6 +223,113 @@ The full chat opens at the newest message.
 question on Haiku 5.5 costs a fraction of a cent; a typed question on
 Opus 5.5 at the default low effort is around a cent or two. On this device
 it's free.
+
+## A tour in screenshots
+
+All taken on a ROG Ally X (Bazzite, Game Mode) while playing *Control
+Resonant*, in the middle of the side quest "Unsupervised Science — Shut Down
+the Experiments".
+
+### The panel: one-press quick questions
+
+![Quick questions in the side menu](docs/screenshots/01-quick-questions.jpg)
+
+Press `···` and open **Decky LLM**. The game keeps running on the left; the
+panel opens on **Quick questions**:
+
+- Four one-press buttons — *What am I looking at?*, *What should I do next?*,
+  *How do I beat this?* and a custom *Summarise this* — each showing the model
+  that will answer (here **haiku**, the Fast level).
+- **Game: CONTROL Resonant** — detected from Steam, and sent with every
+  question so answers are about this game.
+- Tapping a question closes the menu, screenshots the game, and the answer pops
+  up as a notification; tap it for the full chat.
+- **Capture current frame** below is for asking something of your own.
+
+### The answer: game-specific, with sources
+
+![Full chat with a detailed answer](docs/screenshots/02-full-chat-answer.jpg)
+
+The full chat for that "What am I looking at?" (screenshot attached, labelled
+with the game). Answered by **Claude Code · Opus** on the player's own Claude
+plan, it:
+
+- identified the place (one of the FBC's hidden Testing Facilities) and the
+  side quest, and that there are six facilities to shut down;
+- recognised the room's puzzle from the whiteboard and floor markings and gave
+  the steps;
+- pointed at on-screen details (the **LB** prompt, a pickup to the right) and a
+  nearby Power Upgrade crate;
+- said what it could *not* tell from the frame, and listed its sources —
+  **powerpyx.com** and **allthings.how**, neither of which is on the default
+  preferred list, which is why "Only use these sites" is off by default.
+
+A follow-up box sits at the bottom; the chat opens at the newest message.
+
+### Asking your own question
+
+![Ask section and conversation](docs/screenshots/03-ask-and-conversation.jpg)
+
+**Capture current frame**, type a question, pick the **Model** level
+(here *Balanced*), and **Send follow-up** to continue the conversation. The
+conversation box below follows the newest answer, sources included.
+
+### Claude Code: your Claude plan instead of API credit
+
+![Claude Code provider settings](docs/screenshots/04-claude-code-provider.jpg)
+
+**Settings → Provider → Claude Code (your subscription)** checks Claude Code by
+itself: here version 2.1.358, **Signed in** with a Claude Max account, and when
+the sign-in ends (account details blurred in this screenshot). Each level maps
+to a Claude Code model — **Fast: haiku**, **Balanced: sonnet**, **Best: opus**.
+If Claude Code were missing or signed out, **Install Claude Code** and
+**Sign in** buttons would appear here instead.
+
+![Claude Code limits](docs/screenshots/05-claude-code-limits.jpg)
+
+Below that: **Max steps per question** (8 — the reads and searches it may do
+before answering), a **Timeout** (180 s), an optional **Path to claude**, and
+**Test provider**, which asks every model level for a one-word reply.
+
+### Capture
+
+![Capture settings](docs/screenshots/06-capture-settings.jpg)
+
+**Method: Auto** tries each screenshot method in turn (on this Ally X,
+`gamescopectl`); **Longest edge 1280 px** and **JPEG** keep requests small and
+cheap; **Test capture** reports what works on the device.
+
+### Game guides
+
+![Game guides settings](docs/screenshots/07-game-guides.jpg)
+
+Shared by both Claude providers:
+
+- **Look things up** — let Claude search the web and read walkthroughs and
+  wikis. With the Claude API each search costs about a cent; with Claude Code
+  it uses your plan.
+- **Preferred sites** — ign.com, fandom.com, fextralife.com, …
+- **Only use these sites** — off: prefer them, but read any relevant page.
+- **Guide for Control Resonant** — the field is named after the running game;
+  paste a walkthrough or wiki link and Claude reads it first.
+
+### Your own quick questions
+
+![Quick question editor](docs/screenshots/08-quick-question-editor.jpg)
+
+**Settings → Quick questions**: edit each question's text, choose who answers
+it (**Answered by**: Fast, Balanced or Best), switch **Look up** on or off per
+question, remove it with ✕, or **Add a quick question** (up to 8). Here the
+player added *Summarise this* as question 4. **Save quick questions** when done.
+
+### Conversation
+
+![Conversation settings](docs/screenshots/09-conversation-settings.jpg)
+
+The **system prompt**, how many **turns to resend** with each question (12),
+**Tell the AI the game and device** (on: sends the game, your playtime in it,
+and your device and OS), **Resend screenshot every turn** (off — once is
+enough), and the **request timeout**.
 
 ## 4. Run a model on the handheld itself
 
