@@ -738,28 +738,30 @@ function QuickQuestionRow({
           onChange={(e) => onChange({ ...preset, question: e.target.value })}
         />
       </PanelSectionRow>
+      {/* One control per line: side by side, the labels wrapped into
+          "Answere / d by" and "Lo / ok / up" in the narrow side menu. */}
       <PanelSectionRow>
-        <Focusable style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+        <DropdownItem
+          label="Answered by"
+          rgOptions={TIERS.map((tier) => ({
+            data: tier,
+            label: describeTier(tier, models[tier]),
+          }))}
+          selectedOption={preset.tier}
+          onChange={(option) => onChange({ ...preset, tier: option.data as Tier })}
+        />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <Focusable style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <div style={{ flex: 1 }}>
-            <DropdownItem
-              label="Answered by"
-              rgOptions={TIERS.map((tier) => ({
-                data: tier,
-                label: describeTier(tier, models[tier]),
-              }))}
-              selectedOption={preset.tier}
-              onChange={(option) => onChange({ ...preset, tier: option.data as Tier })}
-            />
-          </div>
-          <div style={{ width: 110 }}>
             <ToggleField
-              label="Look up"
+              label="Look things up"
               checked={preset.lookup}
               onChange={(value) => onChange({ ...preset, lookup: value })}
             />
           </div>
           <DialogButton
-            style={{ minWidth: 0, width: 40, padding: 0, marginBottom: 8 }}
+            style={{ minWidth: 0, width: 40, padding: 0 }}
             onClick={onRemove}
           >
             <FaTimes />

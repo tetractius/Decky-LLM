@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.4
+
+- **Answers are formatted.** Bold, italic, code, headings and bullets show as
+  formatting instead of raw `**` and backticks, and links show only their text
+  — tap one to open it in Steam's browser. Notifications get plain text with
+  no link addresses.
+- **Quick question editor fits the side menu**: "Answered by" and "Look things
+  up" each get their own line, instead of wrapping into "Answere / d by" and
+  "Lo / ok / up".
+
 ## 0.1.3
 
 - **Fix: Claude Code (your subscription) and On this device could not be
