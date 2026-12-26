@@ -256,3 +256,11 @@ describe("PROVIDER_ORDER", () => {
     for (const name of PROVIDER_ORDER) expect(providerLabel(name)).not.toBe(name);
   });
 });
+
+describe("toastPreview links", () => {
+  it("keeps only a link's text", () => {
+    expect(toastPreview("See [powerpyx.com](https://www.powerpyx.com/x/) for **all six**.")).toBe(
+      "See powerpyx.com for all six.",
+    );
+  });
+});

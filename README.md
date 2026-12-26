@@ -1,5 +1,11 @@
 # Decky LLM
 
+![Decky LLM answering a question about Control Resonant on a ROG Ally X](docs/screenshots/02-full-chat-answer.jpg)
+
+*A real answer on a ROG Ally X: the player asked "What am I looking at?" in
+Control Resonant, and Claude Code (Opus) worked out the quest and the puzzle
+from the screenshot and two guide sites. More in [the tour](#a-tour-in-screenshots).*
+
 Ask an AI about the game you're playing, without leaving it.
 
 A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin for
@@ -12,12 +18,6 @@ Works with **Claude**, **OpenAI**, your own **llama.cpp** / **Ollama** server,
 or a small vision model running **on the handheld itself** — free, offline,
 no account. Bring your own API key; nothing is sent anywhere except the
 provider you pick.
-
-![Decky LLM answering a question about Control Resonant on a ROG Ally X](docs/screenshots/02-full-chat-answer.jpg)
-
-*A real answer on a ROG Ally X: the player asked "What am I looking at?" in
-Control Resonant, and Claude Code (Opus) worked out the quest and the puzzle
-from the screenshot and two guide sites. More in [the tour](#a-tour-in-screenshots).*
 
 ## 1. Install
 

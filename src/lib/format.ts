@@ -5,6 +5,7 @@
  * See docs/TESTING.md for why the components themselves are not unit-tested.
  */
 
+import { stripMarkdown } from "./markdown";
 import type {
   LocalStatus,
   PluginSettings,
@@ -172,11 +173,8 @@ export function describeError(error: {
 /** A reply squeezed into a toast: whitespace collapsed, Markdown emphasis
  *  and heading markers dropped, cut to `max` characters. */
 export function toastPreview(reply: string, max = 140): string {
-  const flat = reply
-    .replace(/^#+\s*/gm, "")
-    .replace(/[*_`]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  // Links keep only their text: a notification can't open them.
+  const flat = stripMarkdown(reply).replace(/\s+/g, " ").trim();
   return flat ? truncate(flat, max) : "(empty reply)";
 }
 

@@ -1,4 +1,8 @@
+import { Navigation } from "@decky/ui";
+import type { ReactNode } from "react";
+
 import { formatTime, shortModelName, sourcesLine } from "../lib/format";
+import { type Inline, parseMarkdown } from "../lib/markdown";
 import type { Turn } from "../types";
 
 interface Props {
@@ -60,7 +64,7 @@ export function Transcript({ turns, compact = false }: Props) {
                 wordBreak: "break-word",
               }}
             >
-              {turn.text}
+              {mine ? turn.text : <Formatted text={turn.text} />}
             </div>
             {!mine && sourcesLine(turn.sources) && (
               <div style={{ fontSize: compact ? 10 : 11, opacity: 0.6, marginTop: 4 }}>
@@ -72,4 +76,62 @@ export function Transcript({ turns, compact = false }: Props) {
       })}
     </div>
   );
+}
+
+/** An answer's Markdown, drawn: bold, italic, code, headings, bullets, and
+ *  links that show only their text and open in Steam's browser when tapped. */
+function Formatted({ text }: { text: string }) {
+  return (
+    <>
+      {parseMarkdown(text).map((block, index) => {
+        if (block.kind === "blank") return <div key={index} style={{ height: "0.6em" }} />;
+        const content = block.inlines.map(renderInline);
+        if (block.kind === "heading")
+          return (
+            <div key={index} style={{ fontWeight: 700, marginTop: 4 }}>
+              {content}
+            </div>
+          );
+        if (block.kind === "bullet")
+          return (
+            <div key={index} style={{ display: "flex", gap: 6, paddingLeft: 4 }}>
+              <span style={{ opacity: 0.7 }}>•</span>
+              <span>{content}</span>
+            </div>
+          );
+        return <div key={index}>{content}</div>;
+      })}
+    </>
+  );
+}
+
+function renderInline(inline: Inline, index: number): ReactNode {
+  switch (inline.kind) {
+    case "bold":
+      return <strong key={index}>{inline.text}</strong>;
+    case "italic":
+      return <em key={index}>{inline.text}</em>;
+    case "code":
+      return (
+        <code
+          key={index}
+          style={{ background: "rgba(255,255,255,0.08)", borderRadius: 3, padding: "0 3px" }}
+        >
+          {inline.text}
+        </code>
+      );
+    case "link":
+      return (
+        <span
+          key={index}
+          role="link"
+          style={{ color: "#67a6ff", textDecoration: "underline", cursor: "pointer" }}
+          onClick={() => Navigation.NavigateToExternalWeb(inline.url)}
+        >
+          {inline.text}
+        </span>
+      );
+    default:
+      return <span key={index}>{inline.text}</span>;
+  }
 }
